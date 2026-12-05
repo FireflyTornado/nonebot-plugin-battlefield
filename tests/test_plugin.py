@@ -28,13 +28,29 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.db_path = Path(temp.name) / "bindings.sqlite3"
         self.db = BindingDatabase(self.db_path)
         self.names = []
+        self.requests = []
 
         def respond(request):
-            name = request.url.params["name"]
+            self.requests.append(request.url)
+            name = request.url.params.get("name", "PersonaPlayer")
             self.names.append(name)
             if name == "MissingPlayer":
                 return httpx.Response(404, json={"errors": ["Player not found"]})
-            return httpx.Response(200, json={"userName": name, "rank": 75, "kills": 240})
+            details = {
+                "weapons": {
+                    "weapons": [
+                        {"weaponName": "SMLE MKIII", "kills": 99, "accuracy": 22.5},
+                        *({"weaponName": f"Weapon {n}", "kills": n} for n in range(1, 11)),
+                        {"weaponName": "[CQ:at,qq=99]", "kills": 1},
+                    ]
+                },
+                "vehicles": {"vehicles": [{"vehicleName": "Heavy Tank", "kills": 20}]},
+                "classes": {"classes": [{"className": "Scout", "score": 42}]},
+                "gamemode": {"gamemodes": [{"gamemodeName": "Operations", "wins": 3, "losses": 1}]},
+                "stats": {"rank": 75, "kills": 240},
+            }
+            kind = request.url.path.split("/")[-2]
+            return httpx.Response(200, json={"userName": name, **details[kind]})
 
         self.enterContext(patch.object(plugin.module, "database", self.db))
         self.enterContext(
@@ -128,3 +144,69 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         await self.start_plugin()
         with patch.object(self.db, "get", side_effect=sqlite3.OperationalError("test error")):
             self.assertIn("账户数据库暂时不可用", await self.message("/bfme"))
+
+    async def test_new_commands_aliases_lookup_and_help(self) -> None:
+        await self.start_plugin()
+        help_text = await self.message("/bfhelp")
+        for item in ("weapons", "vehicles", "classes", "modes", "#PersonaID", "--name", "--limit"):
+            self.assertIn(item, help_text)
+        self.assertIn("/bfbind <EAID>", await self.message("/bf1 weapons"))
+        self.assertEqual(self.requests, [])
+        self.assertIn("已绑定", await self.message("/bfbind DemoPlayer"))
+        for english, chinese, path, sample in (
+            ("stats", "战绩", "stats", "等级 75"),
+            ("weapons", "武器", "weapons", "SMLE MKIII"),
+            ("vehicles", "载具", "vehicles", "Heavy Tank"),
+            ("classes", "兵种", "classes", "Scout"),
+            ("modes", "模式", "gamemode", "胜率 75.00%"),
+        ):
+            with self.subTest(english=english):
+                reply = await self.message(f"/bf1 {english}")
+                self.assertIn(sample, reply)
+                self.assertEqual(reply, await self.message(f"/bf1 {chinese}"))
+                self.assertEqual(self.requests[-1].path, f"/bf1/{path}/")
+                self.assertEqual(self.requests[-1].params["name"], "DemoPlayer")
+        self.assertEqual(len(self.requests), 5)
+        self.assertIn("玩家 PersonaPlayer", await self.message("/bf1 stats #794397421"))
+        self.assertEqual(self.requests[-1].params["playerid"], "794397421")
+        self.assertNotIn("name", self.requests[-1].params)
+        reply = await self.message('/bf1 vehicles OtherPlayer --name "Heavy Tank"')
+        self.assertIn("玩家 OtherPlayer", reply)
+        self.assertIn("Heavy Tank", reply)
+        self.assertEqual(self.requests[-1].params["name"], "OtherPlayer")
+        self.assertIn("当前绑定 EAID DemoPlayer", await self.message("/bfme"))
+
+    async def test_equipment_views_share_cache_and_render_plain_text(self) -> None:
+        await self.start_plugin()
+        top = await self.message("/bf1 weapons ExampleEAID")
+        self.assertEqual(len([line for line in top.splitlines() if ". " in line]), 5)
+        top_ten = await self.message("/bf1 weapons ExampleEAID --limit 10")
+        self.assertEqual(len([line for line in top_ten.splitlines() if ". " in line]), 10)
+        exact = await self.message('/bf1 武器 ExampleEAID --name "smle mkiii"')
+        self.assertIn("命中率 22.50%", exact)
+        self.assertNotIn("Weapon 10", exact)
+        self.assertIn("未找到", await self.message('/bf1 weapons ExampleEAID --name "SMLE"'))
+        text = await self.message('/bf1 weapons ExampleEAID --name "&#91;CQ:at,qq=99&#93;"')
+        self.assertIn("CQ:at", text)
+        segment = self.sender.call_args.kwargs["message"]
+        self.assertTrue(segment.is_text())
+        self.assertIn("[CQ:at,qq=99]", segment.data["text"])
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_invalid_options_and_persona_fail_before_request(self) -> None:
+        await self.start_plugin()
+        cases = (
+            ("/bf1 vehicles #0", "Persona ID"),
+            ("/bf1 modes #9223372036854775808", "Persona ID"),
+            ("/bf1 weapons --limit 11", "1–10"),
+            ("/bf1 weapons ExampleEAID --limit 0", "1–10"),
+            ("/bf1 weapons --name SMLE MKIII", "完整装备名称"),
+            ('/bf1 weapons --name "SMLE MKIII', "引号"),
+            ('/bf1 weapons --name "SMLE MKIII" --limit 5', "一个选项"),
+            ("/bf1 classes --limit 2", "用法"),
+            ("/bf1 vehicles --bogus x", "装备查询"),
+        )
+        for command, hint in cases:
+            with self.subTest(command=command):
+                self.assertIn(hint, await self.message(command))
+        self.assertEqual(self.requests, [])

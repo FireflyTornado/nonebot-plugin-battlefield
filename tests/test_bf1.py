@@ -188,11 +188,12 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
                 httpx.Response(200, content=b"{broken"),
                 httpx.Response(200, json=[]),
                 httpx.Response(200, json={"userName": "Partial", "rank": "unknown"}),
+                httpx.Response(200, content=b'{"kills": 0, "extra": NaN}'),
                 httpx.Response(200, json={"kills": 0}),
             ]
         )
         service = self.make_service(handler)
-        for expected_calls in (1, 2, 3):
+        for expected_calls in (1, 2, 3, 4):
             with self.assertRaises(GameToolsError) as caught:
                 await service.get_stats("DemoPlayer")
             self.assertIs(caught.exception.reason, Failure.INVALID_DATA)

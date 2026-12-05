@@ -1,13 +1,24 @@
 import asyncio
-import math
 import re
 from collections import OrderedDict
 from dataclasses import dataclass, fields
 from functools import partial
 from time import monotonic
+from typing import Literal, cast
 
 from nonebot import logger
 
+from .bf1_details import DetailKind, DetailStats, parse_details
+from .bf1_values import (
+    MAX_INT64,
+    count,
+    label,
+    metric,
+    per_minute,
+    percent,
+    played_seconds,
+    win_ratio,
+)
 from .bindings import BindingService, validate_eaid
 from .config import Config
 from .database import UserKey
@@ -15,13 +26,33 @@ from .gametools import Failure, GameToolsClient, GameToolsError
 
 CACHE_SIZE = 256
 MAX_IN_FLIGHT = 8
-BF1_STATS_PATH = "bf1/stats/"
-TIME_PLAYED = re.compile(r"(?:(\d{1,8}) days?, )?(\d{1,8}):([0-5]\d):([0-5]\d)", re.ASCII)
-Lookup = tuple[str, str]
+PERSONA_ID = re.compile(r"[1-9][0-9]{0,18}")
+QueryKind = Literal["stats"] | DetailKind
+Player = str | int
+ENDPOINTS: dict[QueryKind, tuple[str, bool]] = {
+    "stats": ("stats", True),
+    "weapons": ("weapons", True),
+    "vehicles": ("vehicles", False),
+    "classes": ("classes", False),
+    "modes": ("gamemode", True),
+}
 
 
 class NoBinding(LookupError):
     pass
+
+
+class InvalidPersonaID(ValueError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Lookup:
+    game: str
+    kind: QueryKind
+    player: Player
+    platform: str
+    language: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,65 +68,41 @@ class BF1Stats:
     win_percent: float | None
 
 
-def _count(value: object) -> int | None:
-    if type(value) is int and 0 <= value <= 2**63 - 1:
-        return value
-    return None
+QueryResult = BF1Stats | DetailStats
 
 
-def _metric(value: object) -> float | None:
-    if type(value) is int:
-        count = _count(value)
-        return float(count) if count is not None else None
-    if type(value) is float and math.isfinite(value) and value >= 0:
-        return value
-    return None
-
-
-def _seconds(data: dict[str, object]) -> int | None:
-    seconds = _count(data.get("secondsPlayed"))
-    if seconds is not None:
-        return seconds
-    time_played = data.get("timePlayed")
-    if isinstance(time_played, str) and (match := TIME_PLAYED.fullmatch(time_played)):
-        days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
-        return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
-    return None
-
-
-def _win_percent(data: dict[str, object]) -> float | None:
-    value = data.get("winPercent")
-    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,6})?%", value):
-        value = float(value[:-1])
-    percent = _metric(value)
-    if percent is not None and percent <= 100:
-        return percent
-    wins, losses = _count(data.get("wins")), _count(data.get("loses"))
-    if wins is not None and losses is not None and wins + losses > 0:
-        return 100 * wins / (wins + losses)
-    return None
+def parse_player(player: Player) -> Player:
+    if isinstance(player, str):
+        if not player.startswith("#"):
+            return validate_eaid(player)
+        digits = player[1:]
+        if PERSONA_ID.fullmatch(digits) is None:
+            raise InvalidPersonaID
+        player = int(digits)
+    if type(player) is not int or not 1 <= player <= MAX_INT64:
+        raise InvalidPersonaID
+    return player
 
 
 def parse_stats(data: dict[str, object]) -> BF1Stats:
-    name = data.get("userName")
-    player_name = name.strip() if isinstance(name, str) and name.isprintable() else ""
-    seconds = _seconds(data)
-    kills, deaths = _count(data.get("kills")), _count(data.get("deaths"))
-    kd, kpm = _metric(data.get("killDeath")), _metric(data.get("killsPerMinute"))
+    seconds = played_seconds(data.get("secondsPlayed"), data.get("timePlayed"))
+    kills, deaths = count(data.get("kills")), count(data.get("deaths"))
+    kd = metric(data.get("killDeath"))
     if kd is None and kills is not None and deaths:
         kd = kills / deaths
-    if kpm is None and kills is not None and seconds:
-        kpm = 60 * kills / seconds
+    win_percent = percent(data.get("winPercent"))
+    if win_percent is None:
+        win_percent = win_ratio(count(data.get("wins")), count(data.get("loses")))
     stats = BF1Stats(
-        player_name=player_name if 0 < len(player_name) <= 64 else None,
-        rank=_count(data.get("rank")),
+        player_name=label(data.get("userName")),
+        rank=count(data.get("rank")),
         seconds_played=seconds,
         kills=kills,
         deaths=deaths,
         kd=kd,
-        kpm=kpm,
-        spm=_metric(data.get("scorePerMinute")),
-        win_percent=_win_percent(data),
+        kpm=per_minute(metric(data.get("killsPerMinute")), kills, seconds),
+        spm=metric(data.get("scorePerMinute")),
+        win_percent=win_percent,
     )
     missing = {field.name for field in fields(stats) if getattr(stats, field.name) is None}
     if len(missing - {"player_name"}) == len(fields(stats)) - 1:
@@ -113,24 +120,31 @@ class BF1Service:
         self.platform = config.battlefield_default_platform
         self.language = config.battlefield_default_language
         self.ttl = config.battlefield_cache_ttl
-        self._cache: OrderedDict[Lookup, tuple[float, BF1Stats]] = OrderedDict()
-        self._in_flight: dict[Lookup, asyncio.Task[BF1Stats]] = {}
+        self._cache: OrderedDict[Lookup, tuple[float, QueryResult]] = OrderedDict()
+        self._in_flight: dict[Lookup, asyncio.Task[QueryResult]] = {}
         self._closed = False
 
-    async def stats_for(self, user: UserKey | None, eaid: str | None = None) -> BF1Stats:
-        if eaid is None:
+    async def stats_for(self, user: UserKey | None, eaid: Player | None = None) -> BF1Stats:
+        return cast(BF1Stats, await self.query_for(user, "stats", eaid))
+
+    async def get_stats(self, player: Player) -> BF1Stats:
+        return await self.stats_for(None, player)
+
+    async def query_for(
+        self, user: UserKey | None, kind: QueryKind, player: Player | None = None
+    ) -> QueryResult:
+        if player is None:
             if user is None:
                 raise NoBinding
-            eaid = await self.bindings.get(user)
-            if eaid is None:
+            player = await self.bindings.get(user)
+            if player is None:
                 raise NoBinding
-        return await self.get_stats(validate_eaid(eaid))
+        key = Lookup("bf1", kind, parse_player(player), self.platform, self.language)
+        return await self._query(key)
 
-    async def get_stats(self, player: str | int) -> BF1Stats:
+    async def _query(self, key: Lookup) -> QueryResult:
         if self._closed:
             raise GameToolsError(Failure.API_UNAVAILABLE)
-        # GameTools stats 的 id 是 persona ID，对应 playerid 参数。
-        key = ("playerid", str(player)) if isinstance(player, int) else ("name", player)
         cached = self._cache.get(key)
         if cached is not None:
             if cached[0] > monotonic():
@@ -149,23 +163,20 @@ class BF1Service:
             task.add_done_callback(partial(self._complete, key))
         return await asyncio.shield(task)
 
-    def _complete(self, key: Lookup, task: asyncio.Task[BF1Stats]) -> None:
+    def _complete(self, key: Lookup, task: asyncio.Task[QueryResult]) -> None:
         if self._in_flight.get(key) is task:
             del self._in_flight[key]
         if not task.cancelled():
             task.exception()
 
-    async def _fetch(self, key: Lookup) -> BF1Stats:
-        data = await self.client.get_json(
-            BF1_STATS_PATH,
-            {
-                key[0]: key[1],
-                "platform": self.platform,
-                "lang": self.language,
-                "format_values": "false",
-            },
-        )
-        stats = parse_stats(data)
+    async def _fetch(self, key: Lookup) -> QueryResult:
+        endpoint, raw_values = ENDPOINTS[key.kind]
+        identifier = "playerid" if isinstance(key.player, int) else "name"
+        params = {identifier: str(key.player), "platform": key.platform, "lang": key.language}
+        if raw_values:
+            params["format_values"] = "false"
+        data = await self.client.get_json(f"{key.game}/{endpoint}/", params)
+        stats = parse_stats(data) if key.kind == "stats" else parse_details(key.kind, data)
         if self.ttl > 0:
             self._cache[key] = (monotonic() + self.ttl, stats)
             if len(self._cache) > CACHE_SIZE:
@@ -178,4 +189,5 @@ class BF1Service:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        self._cache.clear()
         await self.client.aclose()

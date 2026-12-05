@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -11,6 +12,7 @@ from nonebot import logger
 from .config import Config
 
 RETRYABLE_STATUS = {500, 502, 503, 504}
+MAX_RESPONSE_BYTES = 512 * 1024
 
 
 class Failure(Enum):
@@ -28,6 +30,10 @@ class GameToolsError(Exception):
         self.reason = reason
 
 
+def _invalid_json_constant(_: str) -> None:
+    raise ValueError("non-finite JSON constant")
+
+
 def _retry_after(value: str | None) -> float:
     if value:
         try:
@@ -35,7 +41,9 @@ def _retry_after(value: str | None) -> float:
         except ValueError:
             try:
                 date = parsedate_to_datetime(value)
-                delay = (date.astimezone(UTC) - datetime.now(UTC)).total_seconds()
+                if date.tzinfo is None:
+                    date = date.replace(tzinfo=UTC)
+                delay = (date - datetime.now(UTC)).total_seconds()
             except (ValueError, OverflowError):
                 return 5
         if math.isfinite(delay):
@@ -53,6 +61,7 @@ class GameToolsClient:
                 connect=min(config.battlefield_connect_timeout, self.request_timeout),
             ),
             limits=httpx.Limits(max_connections=8, max_keepalive_connections=8),
+            headers={"Accept-Encoding": "identity"},
             transport=transport,
         )
         self._limited_until = 0.0
@@ -63,7 +72,9 @@ class GameToolsClient:
                 raise GameToolsError(Failure.RATE_LIMITED)
             try:
                 async with asyncio.timeout(self.request_timeout):
-                    response = await self.http.get(path, params=params)
+                    async with self.http.stream("GET", path, params=params) as response:
+                        if response.is_success:
+                            return await self._read_json(path, response)
             except (TimeoutError, httpx.TimeoutException):
                 failure = Failure.TIMEOUT
                 logger.warning("[Battlefield] GameTools 请求超时 {}（第 {} 次）", path, attempt)
@@ -76,8 +87,6 @@ class GameToolsClient:
                     attempt,
                 )
             else:
-                if response.is_success:
-                    return self._decode(path, response)
                 status = response.status_code
                 if status == 404:
                     logger.debug("[Battlefield] GameTools 未找到玩家 {}", path)
@@ -97,12 +106,21 @@ class GameToolsClient:
         raise GameToolsError(failure)
 
     @staticmethod
-    def _decode(path: str, response: httpx.Response) -> dict[str, object]:
+    async def _read_json(path: str, response: httpx.Response) -> dict[str, object]:
+        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            logger.warning("[Battlefield] GameTools 返回未请求的内容编码 {}", path)
+            raise GameToolsError(Failure.INVALID_DATA)
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                logger.warning("[Battlefield] GameTools 响应超过大小限制 {}", path)
+                raise GameToolsError(Failure.INVALID_DATA)
+            body.extend(chunk)
         try:
-            data = response.json()
-        except ValueError:
+            data = json.loads(body, parse_constant=_invalid_json_constant)
+        except (ValueError, RecursionError):
             data = None
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or data.get("errors"):
             logger.warning("[Battlefield] GameTools 返回无效 JSON 对象 {}", path)
             raise GameToolsError(Failure.INVALID_DATA)
         return data

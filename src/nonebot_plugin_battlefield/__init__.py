@@ -14,16 +14,26 @@ from nonebot.plugin import PluginMetadata
 from nonebot.rule import is_type
 from pydantic import ValidationError
 
-from .bf1 import BF1Service, NoBinding
+from .bf1 import BF1Service, BF1Stats, InvalidPersonaID, NoBinding
 from .bindings import BindingService, InvalidEAID
+from .commands import InvalidQuery, parse_command
 from .config import Config
 from .database import BindingDatabase, UserKey
-from .formatting import DB_UNAVAILABLE, ERROR_MESSAGES, HELP, INVALID_EAID, NO_BINDING, format_stats
+from .formatting import (
+    DB_UNAVAILABLE,
+    ERROR_MESSAGES,
+    HELP,
+    INVALID_EAID,
+    INVALID_PERSONA_ID,
+    NO_BINDING,
+    format_details,
+    format_stats,
+)
 from .gametools import GameToolsClient, GameToolsError
 
 __plugin_meta__ = PluginMetadata(
     name="战地系列查询",
-    description="绑定 EAID 并查询《战地1》基础战绩",
+    description="绑定 EAID 并查询《战地1》基础和详细战绩",
     usage=HELP,
     type="application",
     config=Config,
@@ -142,24 +152,37 @@ async def handle_help(message: Message = COMMAND_ARG) -> None:
 
 
 @bf1_command.handle()
-async def handle_stats(bot: Bot, event: MessageEvent, message: Message = COMMAND_ARG) -> None:
-    args = _args(message)
-    if not args or args[0] != "stats" or len(args) > 2:
-        await bf1_command.finish("用法 /bf1 stats [EAID]")
+async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_ARG) -> None:
+    plain_text = (
+        message.extract_plain_text() if all(segment.is_text() for segment in message) else None
+    )
+    try:
+        query = parse_command(plain_text)
+    except InvalidQuery as exc:
+        await bf1_command.finish(str(exc))
     service = bf1_service
     if service is None:
         await bf1_command.finish("战地插件暂时不可用，请稍后再试。")
     try:
-        eaid = args[1] if len(args) == 2 else None
-        user = await _binding_user(bf1_command, bot, event) if eaid is None else None
-        stats = await service.stats_for(user, eaid)
+        user = await _binding_user(bf1_command, bot, event) if query.player is None else None
+        result = await service.query_for(user, query.kind, query.player)
     except NoBinding:
-        await bf1_command.finish(f"{NO_BINDING}\n也可使用 /bf1 stats <EAID> 直接查询。")
+        await bf1_command.finish(
+            f"{NO_BINDING}\n也可使用 /bf1 {query.kind} <EAID 或 #PersonaID> 直接查询。"
+        )
     except InvalidEAID:
         await bf1_command.finish(INVALID_EAID)
+    except InvalidPersonaID:
+        await bf1_command.finish(INVALID_PERSONA_ID)
     except GameToolsError as exc:
         await bf1_command.finish(ERROR_MESSAGES[exc.reason])
     except sqlite3.Error as exc:
         logger.error("[Battlefield] 战绩查询读取绑定失败（{}）", type(exc).__name__)
         await bf1_command.finish(DB_UNAVAILABLE)
-    await bf1_command.finish(MessageSegment.text(format_stats(stats, service.platform)))
+    if isinstance(result, BF1Stats):
+        reply = format_stats(result, service.platform)
+    else:
+        reply = format_details(
+            result, service.platform, limit=query.limit, equipment_name=query.equipment_name
+        )
+    await bf1_command.finish(MessageSegment.text(reply))
