@@ -36,6 +36,34 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             self.names.append(name)
             if name == "MissingPlayer":
                 return httpx.Response(404, json={"errors": ["Player not found"]})
+            kind = request.url.path.split("/")[-2]
+            if kind == "servers":
+                rows = [{"gameId": "12345678901234", "prefix": "Public server", "inQue": 0}]
+                return httpx.Response(200, json={"servers": [] if name == "Empty" else rows})
+            if kind == "detailedserver":
+                identifier = request.url.params["gameid"]
+                if identifier == "1":
+                    return httpx.Response(404, json={"errors": ["server not found"]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "gameId": identifier,
+                        "prefix": "Public server",
+                        "serverId": "fixture-guid",
+                        "description": "[CQ:at,qq=99]",
+                        "rotation": [{"mapname": "Amiens"}],
+                        "settings": {"Misc": {"HUD": "on"}},
+                    },
+                )
+            if kind == "status":
+                if request.url.params["platform"] == "ps4":
+                    return httpx.Response(
+                        404, json={"errors": ["Error connecting to the database"]}
+                    )
+                return httpx.Response(
+                    200,
+                    json={"regions": {"ALL": {"amounts": {"soldierAmount": 3, "serverAmount": 1}}}},
+                )
             details = {
                 "weapons": {
                     "weapons": [
@@ -49,7 +77,6 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                 "gamemode": {"gamemodes": [{"gamemodeName": "Operations", "wins": 3, "losses": 1}]},
                 "stats": {"rank": 75, "kills": 240},
             }
-            kind = request.url.path.split("/")[-2]
             return httpx.Response(200, json={"userName": name, **details[kind]})
 
         self.enterContext(patch.object(plugin.module, "database", self.db))
@@ -210,3 +237,46 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(command=command):
                 self.assertIn(hint, await self.message(command))
         self.assertEqual(self.requests, [])
+
+    async def test_server_commands_without_binding(self) -> None:
+        await self.start_plugin()
+        self.assertIn("还没有绑定", await self.message("/bf1 stats"))
+        help_text = await self.message("/bfhelp")
+        for command in ("/bf1 servers", "/bf1 server", "/bf1 status"):
+            self.assertIn(command, help_text)
+        command = '"Public server" --region asia --platform xboxone --mode Conquest --limit 10'
+        search = await self.message(f"/bf1 服务器 {command}")
+        self.assertIn("GameID 12345678901234", search)
+        self.assertEqual(search, await self.message(f"/bf1 servers {command}"))
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.requests[-1].path, "/bf1/servers/")
+        self.assertEqual(self.requests[-1].params["name"], "Public server")
+        self.assertEqual(self.requests[-1].params["limit"], "10")
+        self.assertIn("没有找到", await self.message("/bf1 servers Empty"))
+        detail = await self.message("/bf1 server 12345678901234", group_id=1, anonymous=True)
+        self.assertIn("ServerID fixture-guid", detail)
+        segment = self.sender.call_args.kwargs["message"]
+        self.assertTrue(segment.is_text())
+        self.assertIn("[CQ:at,qq=99]", segment.data["text"])
+        self.assertIn("Amiens", await self.message("/bf1 服务器详情 12345678901234 --rotation"))
+        self.assertIn("HUD on", await self.message("/bf1 server 12345678901234 --settings"))
+        self.assertEqual(len(self.requests), 3)
+        self.assertNotIn("name", self.requests[-1].params)
+        status = await self.message("/bf1 在线 --platform xboxone")
+        self.assertIn("全球｜玩家 3 · 服务器 1", status)
+        self.assertEqual(status, await self.message("/bf1 status --platform xboxone"))
+
+    async def test_server_errors_distinguish_invalid_id_expired_id_and_status_failure(self) -> None:
+        await self.start_plugin()
+        self.assertIn("GameID", await self.message("/bf1 server #1234"))
+        self.assertIn("关键词", await self.message("/bf1 servers"))
+        self.assertEqual(self.requests, [])
+        self.assertIn("GameID 已失效", await self.message("/bf1 server 1"))
+        self.assertIn("GameTools 暂时不可用", await self.message("/bf1 status --platform ps4"))
+
+    async def test_server_query_remains_available_if_binding_database_fails(self) -> None:
+        with patch.object(self.db, "initialize", side_effect=sqlite3.OperationalError("fixture")):
+            await self.start_plugin()
+        self.assertIn("数据库暂时不可用", await self.message("/bfme"))
+        self.assertIn("数据库暂时不可用", await self.message("/bf1 stats"))
+        self.assertIn("在线状态", await self.message("/bf1 status"))

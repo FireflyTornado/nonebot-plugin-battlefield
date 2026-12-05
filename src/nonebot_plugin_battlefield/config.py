@@ -11,6 +11,8 @@ class Config(BaseModel):
     battlefield_default_platform: Literal["pc", "ps4", "xboxone"] = "pc"
     battlefield_default_language: str = Field(default="zh-cn", pattern=r"^[a-zA-Z0-9-]{2,35}$")
     battlefield_cache_ttl: float = Field(default=60, ge=0, le=3600)
+    battlefield_server_cache_ttl: float = Field(default=10, ge=0, le=300)
+    battlefield_status_cache_ttl: float = Field(default=30, ge=0, le=300)
     battlefield_db_path: Path = Path("data/battlefield/bindings.sqlite3")
 
     @field_validator("battlefield_api_base_url")

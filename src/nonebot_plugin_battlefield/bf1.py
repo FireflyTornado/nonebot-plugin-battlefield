@@ -1,5 +1,6 @@
 import asyncio
 import re
+import sqlite3
 from collections import OrderedDict
 from dataclasses import dataclass, fields
 from functools import partial
@@ -9,6 +10,14 @@ from typing import Literal, cast
 from nonebot import logger
 
 from .bf1_details import DetailKind, DetailStats, parse_details
+from .bf1_servers import (
+    SERVER_ENDPOINTS,
+    ServerKind,
+    ServerRequest,
+    ServerResult,
+    parse_server_result,
+    server_request,
+)
 from .bf1_values import (
     MAX_INT64,
     count,
@@ -49,10 +58,8 @@ class InvalidPersonaID(ValueError):
 @dataclass(frozen=True, slots=True)
 class Lookup:
     game: str
-    kind: QueryKind
-    player: Player
-    platform: str
-    language: str
+    kind: QueryKind | ServerKind
+    params: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +76,7 @@ class BF1Stats:
 
 
 QueryResult = BF1Stats | DetailStats
+Result = QueryResult | ServerResult
 
 
 def parse_player(player: Player) -> Player:
@@ -114,14 +122,18 @@ def parse_stats(data: dict[str, object]) -> BF1Stats:
 
 
 class BF1Service:
-    def __init__(self, client: GameToolsClient, bindings: BindingService, config: Config) -> None:
+    def __init__(
+        self, client: GameToolsClient, bindings: BindingService | None, config: Config
+    ) -> None:
         self.client = client
         self.bindings = bindings
         self.platform = config.battlefield_default_platform
         self.language = config.battlefield_default_language
         self.ttl = config.battlefield_cache_ttl
-        self._cache: OrderedDict[Lookup, tuple[float, QueryResult]] = OrderedDict()
-        self._in_flight: dict[Lookup, asyncio.Task[QueryResult]] = {}
+        self.server_ttl = config.battlefield_server_cache_ttl
+        self.status_ttl = config.battlefield_status_cache_ttl
+        self._cache: OrderedDict[Lookup, tuple[float, Result]] = OrderedDict()
+        self._in_flight: dict[Lookup, asyncio.Task[Result]] = {}
         self._closed = False
 
     async def stats_for(self, user: UserKey | None, eaid: Player | None = None) -> BF1Stats:
@@ -136,13 +148,25 @@ class BF1Service:
         if player is None:
             if user is None:
                 raise NoBinding
+            if self.bindings is None:
+                raise sqlite3.OperationalError("Battlefield bindings unavailable")
             player = await self.bindings.get(user)
             if player is None:
                 raise NoBinding
-        key = Lookup("bf1", kind, parse_player(player), self.platform, self.language)
-        return await self._query(key)
+        player = parse_player(player)
+        identifier = "playerid" if isinstance(player, int) else "name"
+        params = {identifier: str(player), "platform": self.platform, "lang": self.language}
+        if ENDPOINTS[kind][1]:
+            params["format_values"] = "false"
+        key = Lookup("bf1", kind, tuple(sorted(params.items())))
+        return cast(QueryResult, await self._query(key))
 
-    async def _query(self, key: Lookup) -> QueryResult:
+    async def query_server(self, request: ServerRequest) -> ServerResult:
+        kind, params = server_request(request, self.platform, self.language)
+        key = Lookup("bf1", kind, tuple(sorted(params.items())))
+        return cast(ServerResult, await self._query(key))
+
+    async def _query(self, key: Lookup) -> Result:
         if self._closed:
             raise GameToolsError(Failure.API_UNAVAILABLE)
         cached = self._cache.get(key)
@@ -163,25 +187,29 @@ class BF1Service:
             task.add_done_callback(partial(self._complete, key))
         return await asyncio.shield(task)
 
-    def _complete(self, key: Lookup, task: asyncio.Task[QueryResult]) -> None:
+    def _complete(self, key: Lookup, task: asyncio.Task[Result]) -> None:
         if self._in_flight.get(key) is task:
             del self._in_flight[key]
         if not task.cancelled():
             task.exception()
 
-    async def _fetch(self, key: Lookup) -> QueryResult:
-        endpoint, raw_values = ENDPOINTS[key.kind]
-        identifier = "playerid" if isinstance(key.player, int) else "name"
-        params = {identifier: str(key.player), "platform": key.platform, "lang": key.language}
-        if raw_values:
-            params["format_values"] = "false"
+    async def _fetch(self, key: Lookup) -> Result:
+        kind = key.kind
+        params = dict(key.params)
+        endpoint = SERVER_ENDPOINTS[kind] if kind in SERVER_ENDPOINTS else ENDPOINTS[kind][0]
         data = await self.client.get_json(f"{key.game}/{endpoint}/", params)
-        stats = parse_stats(data) if key.kind == "stats" else parse_details(key.kind, data)
-        if self.ttl > 0:
-            self._cache[key] = (monotonic() + self.ttl, stats)
+        result: Result
+        if kind in ("servers", "server", "status"):
+            result = parse_server_result(kind, data, params)
+            ttl = self.status_ttl if kind == "status" else self.server_ttl
+        else:
+            result = parse_stats(data) if kind == "stats" else parse_details(kind, data)
+            ttl = self.ttl
+        if ttl > 0:
+            self._cache[key] = (monotonic() + ttl, result)
             if len(self._cache) > CACHE_SIZE:
                 self._cache.popitem(last=False)
-        return stats
+        return result
 
     async def aclose(self) -> None:
         self._closed = True

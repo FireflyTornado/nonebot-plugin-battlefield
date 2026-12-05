@@ -9,6 +9,18 @@ from .bf1_details import (
     MAX_EQUIPMENT_NAME,
     MAX_OTHER_LIMIT,
 )
+from .bf1_servers import (
+    SEARCH_LIMIT,
+    SEARCH_REGIONS,
+    SERVER_PLATFORMS,
+    SLOT_FILTERS,
+    ServerKind,
+    ServerQuery,
+    ServerRequest,
+    ServerSearch,
+    StatusQuery,
+    game_id,
+)
 from .bf1_values import label
 
 ALIASES: dict[str, QueryKind] = {
@@ -23,7 +35,37 @@ ALIASES: dict[str, QueryKind] = {
     "modes": "modes",
     "模式": "modes",
 }
-USAGE = "用法 /bf1 stats|weapons|vehicles|classes|modes [EAID 或 #PersonaID]。详见 /bfhelp。"
+SERVER_ALIASES: dict[str, ServerKind] = {
+    "servers": "servers",
+    "服务器": "servers",
+    "server": "server",
+    "服务器详情": "server",
+    "status": "status",
+    "在线": "status",
+}
+MODE_CODES = (
+    "Conquest",
+    "BreakthroughLarge",
+    "Breakthrough",
+    "Rush",
+    "Domination",
+    "TeamDeathMatch",
+    "Possession",
+    "TugOfWar",
+    "ZoneControl",
+    "AirAssault",
+)
+MODE_FILTERS = {mode.casefold(): mode for mode in MODE_CODES} | {
+    "征服": "Conquest",
+    "operations": "BreakthroughLarge",
+    "行动": "BreakthroughLarge",
+    "突袭": "Rush",
+    "团队死斗": "TeamDeathMatch",
+}
+USAGE = "用法 /bf1 stats|weapons|vehicles|classes|modes [玩家]，或 servers|server|status。详见 /bfhelp。"
+SEARCH_USAGE = "用法 /bf1 servers <服务器关键词> [--region 地区] [--platform 平台] [--mode 模式] [--slots 空位] [--limit 1–10]。"
+SERVER_USAGE = "用法 /bf1 server <GameID> [--platform 平台] [--rotation 或 --settings]。"
+STATUS_USAGE = "用法 /bf1 status [--platform pc|ps4|xboxone]。"
 EQUIPMENT_USAGE = '装备查询可加 --limit <1–10> 或 --name "完整装备名称"，每次只用一个选项。'
 MAX_COMMAND_LENGTH = 400
 
@@ -40,14 +82,17 @@ class QueryCommand:
     equipment_name: str | None = None
 
 
-def parse_command(text: str | None) -> QueryCommand:
+def parse_command(text: str | None) -> QueryCommand | ServerRequest:
     if text is None or len(text) > MAX_COMMAND_LENGTH:
         raise InvalidQuery(USAGE)
     words = text.split(maxsplit=1)
-    kind = ALIASES.get(words[0].casefold()) if words else None
+    command = words[0].casefold() if words else ""
+    remainder = words[1] if len(words) == 2 else ""
+    if command in SERVER_ALIASES:
+        return _server_command(SERVER_ALIASES[command], remainder)
+    kind = ALIASES.get(command)
     if kind is None:
         raise InvalidQuery(USAGE)
-    remainder = words[1] if len(words) == 2 else ""
     if kind not in {"weapons", "vehicles"}:
         args = remainder.split()
         if len(args) > 1:
@@ -85,3 +130,82 @@ def parse_command(text: str | None) -> QueryCommand:
             raise InvalidQuery("--name 需要有效的完整装备名称。")
         return QueryCommand(kind, player, equipment_name=name)
     raise InvalidQuery(EQUIPMENT_USAGE)
+
+
+def _server_command(kind: ServerKind, text: str) -> ServerRequest:
+    try:
+        args = shlex.split(text, comments=False)
+    except ValueError:
+        raise InvalidQuery("参数引号未闭合或转义不完整。请使用配对的英文引号。") from None
+
+    start = next((i for i, arg in enumerate(args) if arg.startswith("--")), len(args))
+    positionals = args[:start]
+    allowed = {"--platform"}
+    if kind == "servers":
+        allowed |= {"--region", "--mode", "--slots", "--limit"}
+    flags = {"--rotation", "--settings"} if kind == "server" else set()
+    options: dict[str, str] = {}
+    tail = iter(args[start:])
+    for option in tail:
+        if option not in allowed and option not in flags:
+            raise InvalidQuery("未知参数或选项位置不正确。请用 /bfhelp 查看支持的参数。")
+        if option in options:
+            raise InvalidQuery(f"参数 {option} 只能填写一次。")
+        if option in flags:
+            options[option] = ""
+            continue
+        value = next(tail, "")
+        if not value or value.startswith("--"):
+            raise InvalidQuery(f"参数 {option} 缺少值。")
+        options[option] = value
+
+    platform = options.get("--platform")
+    if platform is not None:
+        platform = platform.casefold()
+        if platform not in SERVER_PLATFORMS:
+            raise InvalidQuery("平台须为 pc、ps4 或 xboxone。")
+    if kind == "status":
+        if positionals:
+            raise InvalidQuery(STATUS_USAGE)
+        return StatusQuery(platform)
+    if kind == "server":
+        if len(positionals) != 1:
+            raise InvalidQuery(SERVER_USAGE)
+        identifier = game_id(positionals[0])
+        if identifier is None:
+            raise InvalidQuery(
+                "GameID 须为 1–20 位 ASCII 数字且不能全为零，请使用搜索结果中的 GameID。"
+            )
+        rotation, settings = "--rotation" in options, "--settings" in options
+        if rotation and settings:
+            raise InvalidQuery("--rotation 和 --settings 每次只能使用一个。")
+        return ServerQuery(
+            identifier, platform, "rotation" if rotation else "settings" if settings else None
+        )
+
+    keyword = label(" ".join(positionals), 128)
+    if keyword is None:
+        raise InvalidQuery(SEARCH_USAGE)
+    if "://" in keyword or keyword.startswith(("/", "\\")):
+        raise InvalidQuery("请填写服务器名称关键词。")
+    region = options.get("--region")
+    if region is not None:
+        region = region.casefold()
+        if region not in SEARCH_REGIONS:
+            raise InvalidQuery("地区须为 all、asia、eu、nam、sam、au 或 oc。")
+    limit = options.get("--limit", "5")
+    if re.fullmatch(r"[1-9][0-9]?", limit) is None or int(limit) > SEARCH_LIMIT:
+        raise InvalidQuery(f"--limit 请输入 1–{SEARCH_LIMIT} 之间的整数。")
+    mode = options.get("--mode")
+    if mode is not None:
+        mode = MODE_FILTERS.get("".join(mode.casefold().split()))
+        if mode is None:
+            raise InvalidQuery(
+                "无效的游戏模式。常用模式为 Conquest、Operations、Rush、TeamDeathMatch。"
+            )
+    slots = options.get("--slots")
+    if slots is not None:
+        slots = SLOT_FILTERS.get(slots.casefold())
+        if slots is None:
+            raise InvalidQuery("空位筛选须为 none、oneToFive、sixToTen 或 tenPlus。")
+    return ServerSearch(keyword, platform, region, int(limit), mode, slots)

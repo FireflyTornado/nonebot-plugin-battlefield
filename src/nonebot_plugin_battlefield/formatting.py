@@ -26,6 +26,10 @@ HELP = "\n".join(
         "玩家可填 EAID 或 #PersonaID，省略时使用绑定。",
         "武器、载具默认按击杀取前 5 项。" + EQUIPMENT_USAGE,
         '/bf1 weapons --name "SMLE MKIII"',
+        '/bf1 servers "服务器关键词"  搜索（别名 服务器）',
+        "搜索可加 --region、--mode、--slots、--platform 或 --limit 1–10，默认 5 条。",
+        "/bf1 server <GameID>  详情（别名 服务器详情），可加 --rotation 或 --settings。",
+        "/bf1 status  在线统计（别名 在线）。详情与在线均可加 --platform pc|ps4|xboxone。",
         "/bfhelp  查看帮助",
     )
 )

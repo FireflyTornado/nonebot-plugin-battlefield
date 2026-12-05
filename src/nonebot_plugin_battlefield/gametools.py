@@ -16,7 +16,7 @@ MAX_RESPONSE_BYTES = 512 * 1024
 
 
 class Failure(Enum):
-    NOT_FOUND = "player_not_found"
+    NOT_FOUND = "not_found"
     TIMEOUT = "timeout"
     RATE_LIMITED = "rate_limited"
     API_UNAVAILABLE = "upstream_unavailable"
@@ -89,7 +89,7 @@ class GameToolsClient:
             else:
                 status = response.status_code
                 if status == 404:
-                    logger.debug("[Battlefield] GameTools 未找到玩家 {}", path)
+                    logger.debug("[Battlefield] GameTools 返回 HTTP 404 {}", path)
                     raise GameToolsError(Failure.NOT_FOUND)
                 logger.warning("[Battlefield] GameTools 请求失败 {}（HTTP {}）", path, status)
                 if status == 429:

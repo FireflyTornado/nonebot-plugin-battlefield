@@ -15,8 +15,9 @@ from nonebot.rule import is_type
 from pydantic import ValidationError
 
 from .bf1 import BF1Service, BF1Stats, InvalidPersonaID, NoBinding
+from .bf1_servers import ServerQuery, ServerRequest
 from .bindings import BindingService, InvalidEAID
-from .commands import InvalidQuery, parse_command
+from .commands import InvalidQuery, QueryCommand, parse_command
 from .config import Config
 from .database import BindingDatabase, UserKey
 from .formatting import (
@@ -29,11 +30,12 @@ from .formatting import (
     format_details,
     format_stats,
 )
-from .gametools import GameToolsClient, GameToolsError
+from .gametools import Failure, GameToolsClient, GameToolsError
+from .server_formatting import format_server_result
 
 __plugin_meta__ = PluginMetadata(
     name="战地系列查询",
-    description="绑定 EAID 并查询《战地1》基础和详细战绩",
+    description="绑定 EAID 并查询《战地1》玩家战绩和服务器信息",
     usage=HELP,
     type="application",
     config=Config,
@@ -58,12 +60,16 @@ bf1_service: BF1Service | None = None
 async def startup() -> None:
     global bindings, bf1_service
     try:
+        bf1_service = BF1Service(GameToolsClient(config), None, config)
+    except ValueError as exc:
+        logger.error("[Battlefield] 查询服务初始化失败（{}）", type(exc).__name__)
+    try:
         await database.initialize()
-        binding_service = BindingService(database)
-        bf1_service = BF1Service(GameToolsClient(config), binding_service, config)
-        bindings = binding_service
+        bindings = BindingService(database)
+        if bf1_service is not None:
+            bf1_service.bindings = bindings
     except (OSError, sqlite3.Error, ValueError) as exc:
-        logger.error("[Battlefield] 插件初始化失败（{}）", type(exc).__name__)
+        logger.error("[Battlefield] 绑定数据库初始化失败（{}）", type(exc).__name__)
 
 
 @driver.on_shutdown
@@ -163,6 +169,9 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
     service = bf1_service
     if service is None:
         await bf1_command.finish("战地插件暂时不可用，请稍后再试。")
+    if not isinstance(query, QueryCommand):
+        await _handle_server_query(service, query)
+        return
     try:
         user = await _binding_user(bf1_command, bot, event) if query.player is None else None
         result = await service.query_for(user, query.kind, query.player)
@@ -186,3 +195,22 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
             result, service.platform, limit=query.limit, equipment_name=query.equipment_name
         )
     await bf1_command.finish(MessageSegment.text(reply))
+
+
+async def _handle_server_query(service: BF1Service, query: ServerRequest) -> None:
+    try:
+        result = await service.query_server(query)
+    except GameToolsError as exc:
+        reason = exc.reason
+        if reason is Failure.NOT_FOUND and isinstance(query, ServerQuery):
+            reply = "在当前平台无法查询该 GameID，服务器可能已关闭或 GameID 已失效。请重新搜索。"
+        elif reason is Failure.INVALID_DATA:
+            reply = "GameTools 返回的服务器数据异常，请稍后再试。"
+        elif reason is Failure.BUSY:
+            reply = "战地查询繁忙，请稍后再试。"
+        else:
+            reply = ERROR_MESSAGES[
+                Failure.API_UNAVAILABLE if reason is Failure.NOT_FOUND else reason
+            ]
+        await bf1_command.finish(reply)
+    await bf1_command.finish(MessageSegment.text(format_server_result(result, query)))

@@ -1,6 +1,6 @@
 # nonebot-plugin-battlefield
 
-为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的基础、武器、载具、兵种和游戏模式战绩。`0.2.0` 使用 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台，以中文纯文本回复。
+为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。`0.3.0` 使用 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台，以中文纯文本回复。
 
 ## 指令
 
@@ -15,6 +15,9 @@
 | `/bf1 vehicles [玩家]` | 载具战绩，默认按击杀数取前 5 项。 | `载具` |
 | `/bf1 classes [玩家]` | 兵种战绩。 | `兵种` |
 | `/bf1 modes [玩家]` | 游戏模式战绩。 | `模式` |
+| `/bf1 servers <关键词>` | 搜索服务器，可按地区、平台、模式或空位筛选。 | `服务器` |
+| `/bf1 server <GameID>` | 查询服务器详情，可切换到轮换地图或设置。 | `服务器详情` |
+| `/bf1 status` | 查询指定平台的全球及各地区在线统计。 | `在线` |
 
 五种查询均支持省略玩家、填写 EAID 或填写 `#PersonaID`。省略时使用当前绑定。直接指定的玩家不会写入绑定。Persona ID 对应 GameTools 的 `playerid` 参数，接受 `1` 到 `9223372036854775807` 的 ASCII 正整数，须加 `#` 前缀且无前导零。纯数字但没有 `#` 的输入仍按 EAID 校验。
 
@@ -34,18 +37,44 @@
 
 EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTools 判断玩家是否存在。每个「适配器名称 + 发送者用户 ID」可保存一个 EAID，同一个 QQ 用户可跨群聊和私聊使用绑定，不同用户也可以绑定同一个 EAID。匿名群消息可以直接指定玩家查询。EAID 接受 4–16 位英文字母、数字、下划线或连字符，至少含一个字母或数字，大小写按原样保存和查询。[EA 帮助](https://help.ea.com/en/articles/ea-account/how-to-create-ea-id/)
 
+### 服务器搜索、详情和在线状态
+
+三类服务器指令可直接使用，包括匿名群消息。平台默认为 `BATTLEFIELD_DEFAULT_PLATFORM`，也可在每条指令使用 `--platform pc`、`--platform ps4` 或 `--platform xboxone`。
+
+```text
+/bf1 servers Conquest
+/bf1 服务器 "All Maps" --region asia --platform pc --limit 10
+/bf1 servers Operations --mode Operations --slots oneToFive
+/bf1 server 11545730430276 --platform pc
+/bf1 服务器详情 11545730430276 --rotation
+/bf1 server 11545730430276 --settings
+/bf1 status
+/bf1 在线 --platform ps4
+/bf1 status --platform xboxone
+```
+
+搜索关键词可以包含空格，选项放在关键词之后。可用英文引号包住关键词，默认向上游请求 5 条，`--limit` 可设为 1–10。列表保留 GameTools 返回顺序，消息过长时只显示前面的完整条目。
+
+| 搜索选项 | 取值 |
+| --- | --- |
+| `--region` | `all`（默认不限）、`asia`、`eu`、`nam`、`sam`、`au`、`oc`。这组值来自 BF1 搜索接口说明，在线统计可能列出更多区域。 |
+| `--mode` | `Conquest`、`BreakthroughLarge`、`Breakthrough`、`Rush`、`Domination`、`TeamDeathMatch`、`Possession`、`TugOfWar`、`ZoneControl`、`AirAssault`。`Operations` 和 `行动` 会发送 `BreakthroughLarge`，也接受 `征服`、`突袭` 和 `团队死斗`。 |
+| `--slots` | `none`、`oneToFive`、`sixToTen`、`tenPlus`，一次指定一种 GameTools 空位筛选。 |
+
+详情使用搜索结果给出的 GameID，并选择同一平台。示例 ID 仅用于展示语法，服务器重开或关闭后请重新搜索。GameID 按 1–20 位 ASCII 数字字符串传递，保留原样且不能全为零。ServerID、GameID 和玩家 Persona ID 各自独立。地图轮换和设置为单独视图，`--rotation` 与 `--settings` 每次可选一个。
+
 ## 安装和加载
 
 需要 Python 3.11 或更新版本。在宿主 Bot 所用的环境安装本仓库源码或已构建的 Wheel。
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.2.0-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.3.0-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
 
-通过宿主的通用外部插件配置加载。`bot/.env` 中已有 `EXTERNAL_PLUGINS` 时，将插件模块名加入原有 JSON 数组。已安装并启用 0.1.0 的实例可直接沿用此配置。
+通过宿主的通用外部插件配置加载。`bot/.env` 中已有 `EXTERNAL_PLUGINS` 时，将插件模块名加入原有 JSON 数组。已安装并启用 0.2.0 的实例可直接沿用此配置。
 
 ```ini
 EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
@@ -57,21 +86,23 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 
 ## 配置
 
-下表各项与 `0.1.0` 兼容。可通过宿主 `.env` 或进程环境变量设置。示例见 [.env.example](.env.example)。
+0.2.0 的配置项保持有效，两项服务器缓存设置可按需覆盖。可通过宿主 `.env` 或进程环境变量设置。示例见 [.env.example](.env.example)。
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | `BATTLEFIELD_API_BASE_URL` | `https://api.gametools.network` | GameTools API 的 HTTP(S) 基础地址。 |
 | `BATTLEFIELD_CONNECT_TIMEOUT` | `3` | 连接超时秒数，最长 60 秒，且受单次请求整体超时限制。 |
 | `BATTLEFIELD_REQUEST_TIMEOUT` | `8` | 单次 HTTP 尝试整体超时秒数，最长 60 秒，含读取响应。 |
-| `BATTLEFIELD_DEFAULT_PLATFORM` | `pc` | 接受 `pc`、`ps4`、`xboxone`，实测覆盖 PC。主机平台的游戏名称可能与 EAID 不同。 |
+| `BATTLEFIELD_DEFAULT_PLATFORM` | `pc` | 接受 `pc`、`ps4`、`xboxone`。主机平台的游戏名称可能与 EAID 不同。 |
 | `BATTLEFIELD_DEFAULT_LANGUAGE` | `zh-cn` | GameTools 语言标签。装备和模式名称使用上游返回值，回复中的指标标签使用中文。 |
-| `BATTLEFIELD_CACHE_TTL` | `60` | 成功结果缓存秒数，范围 0–3,600。设为 `0` 时仍合并并发同一查询。 |
+| `BATTLEFIELD_CACHE_TTL` | `60` | 玩家战绩缓存秒数，范围 0–3,600。 |
+| `BATTLEFIELD_SERVER_CACHE_TTL` | `10` | 服务器搜索和详情缓存秒数，范围 0–300。 |
+| `BATTLEFIELD_STATUS_CACHE_TTL` | `30` | 在线统计缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_DB_PATH` | `data/battlefield/bindings.sqlite3` | 绑定数据库。相对路径以插件加载时的宿主工作目录为基准。 |
 
 ## GameTools 字段映射
 
-一次命令只请求对应的 BF1 接口。各接口均发送 `platform`、`lang`，并在 `name` 和 `playerid` 之间选择一项。`oid` 和响应的 `userId` 是独立标识，用户输入的 `#PersonaID` 只传入 `playerid`。字段映射结合 OpenAPI 和真实 PC 响应核对。[Swagger](https://api.gametools.network/docs) · [OpenAPI](https://api.gametools.network/openapi.json)
+一次命令只请求对应的 BF1 接口。玩家战绩接口发送 `platform`、`lang`，并在 `name` 和 `playerid` 之间选择一项。`oid` 和响应的 `userId` 是独立标识，用户输入的 `#PersonaID` 只传入 `playerid`。字段映射结合 OpenAPI 和真实响应核对。[Swagger](https://api.gametools.network/docs) · [OpenAPI](https://api.gametools.network/openapi.json)
 
 | 指令 | 接口 | 传 `format_values=false` | 上游字段及含义 |
 | --- | --- | --- | --- |
@@ -83,18 +114,31 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 
 明细先采用上游有效数值。数值百分比 `51.84` 和带百分号的 `"51.84%"` 都显示为 `51.84%`。比率字段缺失或为 `null` 时，只在分子、分母可靠且分母大于零的情况下推导。格式化时长可解析天、小时、分钟、秒和小数秒，显示到秒。有效的 `0` 会显示，非法字段会省略。空数组显示暂无战绩。非空数组如果没有任何可解析记录，会提示上游数据异常。
 
-`lang` 会随请求发送，GameTools 的某些条目在 `zh-cn` 下仍使用英文。精确筛选应使用实际返回的装备全名。同名条目可能代表不同记录，例如公开测试样本包含重复的 `Ammo Pouch`。
+支持 `lang` 的接口会使用配置值，GameTools 的某些条目在 `zh-cn` 下仍使用英文。精确筛选应使用实际返回的装备全名。同名条目可能代表不同记录，例如公开测试样本包含重复的 `Ammo Pouch`。
+
+### 服务器接口及统计口径
+
+| 指令 | 接口及请求参数 | 实际返回字段 |
+| --- | --- | --- |
+| `servers` | `GET /bf1/servers/`，`name`、`platform`、`limit`、`lang`，按需传 `region`、`gamemode_filters`、`player_filters`。 | `servers[]` 中 `prefix` 名称、`currentMap` 地图、`mode` 模式、`region` 地区、`playerAmount` 玩家数、`maxPlayers` 容量、`inQue` 排队数、`gameId`、`official`。也识别 OpenAPI 示例的 `maxPlayerAmount` 容量字段。 |
+| `server` | `GET /bf1/detailedserver/`，`gameid`、`platform`、`lang`。实测只传 GameID 即可定位，无需附带 `name`。 | `prefix`、`description`、`gameId`、`serverId`、`region`、`currentMap`、`mode`、`playerAmount`、`maxPlayerAmount`、`inQueue`、`official`、`favorites`。实测 `favorites` 为数字字符串，也接受整数。`rotation[]` 使用 `mapname` 和 `mode`。`settings` 使用上游定义的五个分组。 |
+| `status` | `GET /bf1/status/`，只传 `platform`。 | `regions` 实测为区域字典，兼容文档示例中的数组。`ALL` 表示该平台全球总计，其他键为地区。`amounts.soldierAmount`、`serverAmount` 分别是玩家和服务器数。`diceSoldierAmount`、`diceServerAmount` 及 `communitySoldierAmount`、`communityServerAmount` 用于官方和社区分类。 |
+
+在线数是 GameTools 采集到的 BF1 服务器数据。总计直接取该平台的 `ALL`，官方与社区数据单列，排队和观战人数有独立字段，均不加进玩家数。上游缺少总计时仅列出可用地区，缺失地区不按零处理。PC、PS4、Xbox One 分别查询，接口没有提供可核实的采集时间。搜索与详情的接口说明标注上游有约 10 秒缓存。[GameTools Swagger](https://api.gametools.network/docs)
+
+搜索返回空数组时回复没有匹配结果。详情的 GameID 失效或服务器无法查询时提示重新搜索。搜索不逐个获取详情，明细视图复用同一个详情响应。
 
 ## 缓存、并发与资源限制
 
-- 整个插件共用一个 HTTP 连接池和 8 个在途查询额度。相同查询共享请求，缓存键包括游戏、查询类型、标识种类和值、平台和语言。筛选和数量限制应用于同一份解析后结果。
-- 成功缓存上限为 256 项。无效数据、请求失败和 429 响应不进入战绩缓存。网络错误、超时和部分 5xx 状态最多重试一次。429 依据 `Retry-After` 暂停发起新请求，缺少有效值时默认暂停 5 秒。
-- 请求流式读取最多 512 KiB 的 JSON，要求 API 或镜像遵循 `Accept-Encoding: identity`。每类明细最多接受 512 条上游记录，名称和消息也有独立长度上限。插件关闭时取消未完成查询并释放网络资源。
+- 整个插件共用一个 HTTP 连接池、8 个在途查询额度和 256 项成功缓存。缓存键由游戏、查询类型与实际 API 参数组成。服务器搜索的关键词、筛选条件和请求数分别隔离。地图轮换和设置只影响展示，复用 GameID 的详情缓存。在线接口只使用平台区分缓存。
+- 玩家战绩、服务器、在线统计默认分别缓存 60、10、30 秒。对应 TTL 设为 `0` 时仍合并并发同一查询。正常空搜索可缓存，失败结果不缓存。查询均由指令触发。
+- 网络错误、超时和部分 5xx 状态最多重试一次。429 依据 `Retry-After` 暂停整个插件向 GameTools 发起新请求，缺少有效值时默认暂停 5 秒。
+- 请求流式读取最多 512 KiB 的 JSON，要求 API 或镜像遵循 `Accept-Encoding: identity`。服务器消息上限为 1,800 字符，描述、列表和单项字符串也有独立上限。插件关闭时取消未完成查询并释放网络资源。
 - SQLite 使用原有复合主键、参数化 SQL 和事务，文件操作在线程中执行。数据库结构仍为 v1。日志使用 `[Battlefield]` 标识，记录失败类别而不输出完整上游响应。
 
 ## Ubuntu 原地升级与回退
 
-从 0.1.0 升级保留原 `EXTERNAL_PLUGINS`、`BATTLEFIELD_*` 设置和绑定库。把两个版本的 Wheel 放到发布目录，先用 `systemctl show` 核对实际 Bot 服务、解释器和工作目录，并确认已有依赖健康。下面的路径采用 MC-QQ-Tools 的 systemd 模板，`wheel_dir` 需替换为实际路径。
+从 0.2.0 升级可沿用原 `EXTERNAL_PLUGINS`、`BATTLEFIELD_*` 设置和绑定库。把两个版本的 Wheel 放到发布目录，先用 `systemctl show` 核对实际 Bot 服务、解释器和工作目录，并确认已有依赖健康。下面的路径采用 MC-QQ-Tools 的 systemd 模板，`wheel_dir` 需替换为实际路径。
 
 ```sh
 bot_python=/opt/mc-qq-auth/bot/.venv/bin/python
@@ -107,20 +151,29 @@ sudo "$bot_python" -m pip check
 
 ```sh
 db=/opt/mc-qq-auth/bot/data/battlefield/bindings.sqlite3
-sudo sqlite3 -readonly "$db" ".backup '${db}.before-0.2.0.bak'"
+sudo sqlite3 -readonly "$db" ".backup '${db}.before-0.3.0.bak'"
 ```
 
-安装 Wheel，检查依赖，然后重启 Bot 服务。`--no-deps` 适用于已正常运行 0.1.0 且通过 `pip check` 的环境，可保留宿主锁定的共享依赖版本。
+安装 Wheel，检查依赖，然后重启 Bot 服务。`--no-deps` 适用于已正常运行 0.2.0 且通过 `pip check` 的环境，可保留宿主锁定的共享依赖版本。
 
 ```sh
 sudo "$bot_python" -m pip install --no-deps --upgrade \
-  "$wheel_dir/nonebot_plugin_battlefield-0.2.0-py3-none-any.whl"
+  "$wheel_dir/nonebot_plugin_battlefield-0.3.0-py3-none-any.whl"
 sudo "$bot_python" -m pip check
 sudo systemctl restart mc-qq-bot.service
 sudo journalctl -u mc-qq-bot.service -n 80 --no-pager
 ```
 
-确认 `[EXTERNAL_PLUGINS]` 显示加载成功，QQ 连接正常。用原先已绑定的账户依次测试 `/bfme`、`/bf1 stats`、`/bf1 武器 --limit 3`、`/bf1 载具`、`/bf1 兵种` 和 `/bf1 模式`。再用已知的 `#PersonaID` 或另一 EAID 测试直接查询，随后用 `/bfme` 核对原绑定。回退时用相同解释器执行 `pip install --no-deps "$wheel_dir/nonebot_plugin_battlefield-0.1.0-py3-none-any.whl"`，通过 `pip check` 后重启 Bot，原库可直接读写。
+确认 `[EXTERNAL_PLUGINS]` 显示加载成功并检查 QQ 连接。先用已绑定账户发送 `/bfme` 和 `/bf1 stats`，再用未绑定账户搜索服务器，复制返回的 GameID 并选择同一平台查看详情、轮换和设置。分别查询 PC、PS4 和 Xbox One 的在线状态，并核对总计、地区与分类。
+
+回退时，在同一虚拟环境安装 0.2.0 Wheel，通过依赖检查后重启 Bot。0.2.0 可直接读写现有 SQLite 文件。
+
+```sh
+sudo "$bot_python" -m pip install --no-deps \
+  "$wheel_dir/nonebot_plugin_battlefield-0.2.0-py3-none-any.whl"
+sudo "$bot_python" -m pip check
+sudo systemctl restart mc-qq-bot.service
+```
 
 ## 本地检查与打包
 
@@ -136,4 +189,4 @@ python -m unittest discover -v
 python -m build
 ```
 
-`dist/` 会生成 `nonebot_plugin_battlefield-0.2.0-py3-none-any.whl` 和 `nonebot_plugin_battlefield-0.2.0.tar.gz`。
+`dist/` 会生成 `nonebot_plugin_battlefield-0.3.0-py3-none-any.whl` 和 `nonebot_plugin_battlefield-0.3.0.tar.gz`。
