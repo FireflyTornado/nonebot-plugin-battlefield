@@ -1,6 +1,6 @@
 # nonebot-plugin-battlefield
 
-为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0.dev1` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
+为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0.dev2` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
 
 ## 指令
 
@@ -26,6 +26,7 @@
 /bf1 stats #794397421 --text
 /bf1 weapons ExampleEAID --limit 13
 /bf1 vehicles --rows 3 --cols 3 --limit 8
+/bf1 vehicles --by-category --text
 /bf1 weapons --name "SMLE MKIII"
 /bf1 vehicles ExampleEAID --name "Heavy Tank"
 /bf1 兵种
@@ -35,6 +36,8 @@
 `stats`、`weapons`、`vehicles`、`classes`、`modes`、`servers` 和 `server` 可加 `--text`，例如 `/bf1 server 11545730430276 --rotation --text`。
 
 武器和载具可使用 `--name "完整装备名称"` 或数量和网格选项，放在可选的玩家参数后。带空格的名称用英文单引号或双引号括住。名称可用上游英文、词表收录的简体或繁体写法。匹配忽略大小写和连续空白差异。多条匹配记录会列出最多三条候选。以 `--` 开头的 EAID 可用单独的 `--` 标记，例如 `/bf1 weapons -- --Example`。
+
+`vehicles --by-category` 可按攻击机、轰炸机等类别汇总，与 `--text`、数量及网格参数兼容。汇总限 PC 上已核对的 44 个型号或固定武器，要求同一响应中清单完整、型号标识各出现一次。击杀、摧毁和使用秒数分别相加，某字段缺失时该项总数也缺失。KPM 由合计击杀和使用时间重算，勤务之星每 100 击杀计 1 星。摧毁量是当前类别各型号的统计之和，生涯摧毁量由基础战绩独立提供。使用 `vehicles --name "型号全名"` 可查看具体型号。
 
 - 图片模式接受 `--rows 1–10`、`--cols 1–3`、`--limit 1–20`。仅指定 `--limit` 时保持两列并自动计算行数。显式指定行或列时，另一个维度沿用默认值，显示数量受网格容量、`--limit` 和 20 项总上限约束。
 - `--name` 查询独立单件详情，与 `--limit`、`--rows`、`--cols` 互斥。文字列表仅接受 `--limit 1–10`，默认 5 项。图片降级到文字时保留单件选择和显式数量意图，文字最多展示 10 件。
@@ -76,7 +79,7 @@ EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTool
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev1-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev2-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -116,6 +119,25 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_IMAGE_ASSETS_DIR` | 未设置 | 运营者有权使用的本地图像目录。 |
 | `BATTLEFIELD_IMAGE_FONT_PATH` | Wheel 随附 Noto Sans SC | 可指定本地 TTF/OTF。相对路径基准同数据库路径。 |
 
+### 本地装备译名资料库
+
+内置第 1 版词表记录已核对的公开称谓、来源和查询别名。运营者可从与 Wheel 对应的源码检出 [生成工具](scripts/prepare_bf1_catalog.py)，使用获准处理的本地 JSON 或人工审核 TSV 构建扩展词表。生成器以同一 Persona ID 和 User ID 下的双语响应做交叉核对，使用实际装备标识或统计及素材字段匹配武器变体，地图用两语种共有的地图封面路径。来源未提供译名、身份不能唯一确定或字段已变动时需查证后补录。完整游戏本地化包的导出和再分发权限尚未确认，Wheel 仅随附内置的小型词表。 [GameTools ReDoc](https://api.gametools.network/redoc) · [OpenCC](https://github.com/BYVoid/OpenCC) · [EA 内容政策](https://help.ea.com/en/articles/security-and-rules/ea-content-policy/)
+
+使用已安装的 OpenCC 命令行，在 Bot 运行环境以外生成 JSON。Windows 上可在单独环境安装官方 Python `OpenCC` 后将 `--opencc opencc` 改为 `--opencc-python`。
+
+```sh
+python scripts/prepare_bf1_catalog.py \
+  --pair en-player.json zh-tw-player.json \
+  --pair en-second-player.json zh-tw-second-player.json \
+  --map-pair en-servers.json zh-tw-servers.json \
+  --source '填写快照来源及允许本地处理的依据' \
+  --opencc opencc --output bf1-local-v1.json --report coverage.json
+```
+
+有获准使用的完整清单时，可单独使用 `--reviewed verified.tsv --reviewed-source '填写清单来源及使用依据'`，也可与双语快照合用补齐缺项。TSV 表头依次为 `group`、`id`、`en`、`zh_tw`，列之间用制表符。`group` 为 `weapons`（包含武器变体、配备、近战及投掷物）、`vehicles`（包含固定武器）、`classes`、`modes`、`maps` 或 `categories`。每行填写该组唯一的装备或数据源标识，以及核实的英文、繁体名称。输出为新文件，覆盖率按实际观察条目计算，单独列出未匹配及仅人工核对的名称。
+
+复制生成的 JSON 至宿主数据目录，设置 `BATTLEFIELD_NAME_CATALOG_PATH` 并重启 Bot。检查 `[Battlefield] 已验证并加载本地译名表` 日志中的条数，再用同一装备的英文、繁中、简中全名分别测试 `--name`，并查看图片、文字输出。校验失败会记录告警并回到内置词表。要回退词表，将配置改回前一份已核验的 JSON 或删除此配置后重启。
+
 ### 图片素材
 
 Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC。运营者提供的 `banner.png`、`avatar.png`、`classes-poster.png` 放在素材目录即可覆盖相应位置。兵种海报推荐约 16:9，四个人物按突击、医护、支援、侦察排列。缺海报时用主题底色绘制同样的竖柱和数据，缺装备图时显示同款图片缺失的占位。
@@ -138,6 +160,8 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 
 支持 `lang` 的接口会使用配置值，GameTools 的某些条目在 `zh-cn` 下仍使用英文。精确筛选应使用实际返回的装备全名。同名条目可能代表不同记录，例如公开测试样本包含重复的 `Ammo Pouch`。
 
+GameTools 可按经核实的 `#PersonaID` 查询，已有 Persona ID 的绑定会沿用该标识。样本中部分改名后的 EAID 未被 GameTools 索引，部分装备也缺上游行。此版本继续使用 GameTools；社区 bf-manager 的身份与武器接口仍需确认持续调用条件，未用于线上查询。已生成的译名表可翻译有记录的装备。 [GameTools ReDoc](https://api.gametools.network/redoc) · [bf-manager 的 Tenko 客户端](https://pypi.org/project/tenko-plugin-bf1/0.1.22/)
+
 ### 服务器接口及统计口径
 
 | 指令 | 接口及请求参数 | 实际返回字段 |
@@ -156,7 +180,7 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 - 玩家战绩、服务器、在线统计默认分别缓存 60、10、30 秒。对应 TTL 设为 `0` 时仍合并并发同一查询。正常空搜索可缓存，失败结果不缓存。查询均由指令触发。
 - 网络错误、超时和部分 5xx 状态最多重试一次。429 依据 `Retry-After` 暂停整个插件向 GameTools 发起新请求，缺少有效值时默认暂停 5 秒。
 - 请求流式读取最多 512 KiB 的 JSON，要求 API 或镜像遵循 `Accept-Encoding: identity`。服务器消息上限为 1,800 字符，描述、列表和单项字符串也有独立上限。插件关闭时取消未完成查询并释放网络资源。
-- SQLite 使用原有复合主键、参数化 SQL 和事务，文件操作在线程中执行。数据库结构仍为 v1。日志使用 `[Battlefield]` 标识，记录失败类别而不输出完整上游响应。
+- SQLite 使用原有复合主键、参数化 SQL 和事务，文件操作在线程中执行。沿用 dev1 的 v2 数据库和已核实的 Persona ID，v1 数据库按既有流程备份后迁移。日志使用 `[Battlefield]` 标识，启动时输出已加载的包版本，错误日志仅记录必要的类别。
 - PNG 在线程池渲染，限制为 1200×7000、840 万像素、5 MiB。排队、执行和已经超时但仍在工作的线程始终计入额度。图片忙、生成失败或 OneBot 明确拒绝时直接用已有数据降级为文字。投递结果不明时不重发。
 - 素材独立限流，使用 512 项及配置字节上限的磁盘 LRU，正缓存至多 7 天，失败缓存 60 秒。仅允许静态 PNG/JPEG/WebP，远程每件最多 2 MiB，解码最多 400 万像素，拒绝重定向和非公网解析结果。同 URL 合并，临时文件同目录原子替换。
 
@@ -167,17 +191,17 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 ```sh
 python -m pip check
 python -c "import sys, PIL; print(sys.version, PIL.__version__)"
-python -m pip install --no-deps --upgrade /path/to/nonebot_plugin_battlefield-0.4.0.dev1-py3-none-any.whl
+python -m pip install --no-deps --upgrade /path/to/nonebot_plugin_battlefield-0.4.0.dev2-py3-none-any.whl
 python -m pip check
 ```
 
-1. 复制测试用 `bindings.sqlite3`，核对 `/bfme`、指定玩家、绑定玩家、`--text` 和全局 `text` 模式。
+1. 复制测试用 `bindings.sqlite3`，核对 `/bfme`、指定玩家、绑定玩家、`--text` 和全局 `text` 模式。观察启动日志中的 `0.4.0.dev2`，检查已绑定的 Persona ID 和 `vehicles --by-category`。
 2. 在真机 QQ 中检查综合三列、武器 2×5、20 项边界、载具、兵种竖柱、模式、服务器表格及详情三种视图。确认 OneBot 接受内存 Base64 PNG，检查 QQ 压缩后的长卡可读性。
 3. 在测试环境跑离线基准并记录 RSS、队列占用、P95 和文字降级。设置测试素材目录以后再验海报及授权装备，模拟断网、缺图、无效字体及重启。
 4. 实机通过后安排生产窗口。核对宿主的 systemd 单元、实际解释器和工作目录，先用 SQLite `.backup` 备份绑定库。保持现有 `EXTERNAL_PLUGINS`、数据库路径和依赖锁，使用实际 Bot 虚拟环境安装经确认的 Wheel，通过 `pip check` 后重启并查看日志。
 5. 若图片不适合当前宿主，设置 `BATTLEFIELD_OUTPUT_MODE=text` 并重启。若需回退到仅支持 v1 绑定库的旧 Wheel，先停止 Bot 并备份当前数据库，再恢复已校验的 v1 备份，安装旧 Wheel 并运行依赖检查。恢复较早的备份会丢失此后发生的绑定变更。
 
-当前产物是本地测试包。Ubuntu 实机、真实 QQ 交付与生产升级仍待审批和验收。
+dev1 的图片功能已在 Ubuntu 和真实 QQ 验证。dev2 为本地测试包，等待本轮 Ubuntu 和 QQ 复测。
 
 ## 本地检查与打包
 
@@ -186,8 +210,8 @@ python -m pip check
 ```sh
 python -m pip install -e ".[dev]"
 python -m pip check
-python -m ruff check src tests
-python -m ruff format --check src tests
+python -m ruff check src tests scripts
+python -m ruff format --check src tests scripts
 python -m compileall -q src tests
 python -m unittest discover -v
 python -m build

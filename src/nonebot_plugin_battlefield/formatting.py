@@ -11,7 +11,7 @@ from .bf1_details import (
 )
 from .commands import EQUIPMENT_USAGE
 from .gametools import Failure
-from .names import display_name
+from .names import bilingual_name
 
 HELP = "\n".join(
     (
@@ -22,6 +22,7 @@ HELP = "\n".join(
         "/bf1 stats [玩家]  基础战绩（别名 战绩）",
         "/bf1 weapons [玩家]  武器战绩（别名 武器）",
         "/bf1 vehicles [玩家]  载具战绩（别名 载具）",
+        "/bf1 vehicles [玩家] --by-category  按载具类别汇总（PC）",
         "/bf1 classes [玩家]  兵种战绩（别名 兵种）",
         "/bf1 modes [玩家]  游戏模式（别名 模式）",
         "玩家可填 EAID 或 #PersonaID，省略时使用绑定。",
@@ -85,10 +86,9 @@ def _entry_label(entry: DetailEntry) -> str:
         ClassStats: "classes",
         ModeStats: "modes",
     }
-    translated = display_name(groups[type(entry)], entry.name)
-    name = entry.name if translated == entry.name else f"{translated}｜{entry.name}"
+    name = bilingual_name(groups[type(entry)], entry.name)
     if isinstance(entry, (WeaponStats, VehicleStats)) and entry.category:
-        return f"{name}（{entry.category}）"
+        return f"{name}（{bilingual_name('categories', entry.category)}）"
     return name
 
 
@@ -127,6 +127,8 @@ def _entry_line(entry: DetailEntry, rank: int | None) -> str:
             )
         elif isinstance(entry, VehicleStats):
             counts += (("摧毁载具", entry.destroyed),)
+            if entry.is_category and entry.kills is not None:
+                counts += (("★", entry.kills // 100),)
         elif isinstance(entry, ClassStats):
             counts += (("得分", entry.score),)
     parts.extend(f"{name} {value:,}" for name, value in counts if value is not None)

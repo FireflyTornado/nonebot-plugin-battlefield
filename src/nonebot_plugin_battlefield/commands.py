@@ -95,6 +95,7 @@ class QueryCommand:
     equipment_name: str | None = None
     text: bool = False
     grid: EquipmentGrid | None = None
+    by_category: bool = False
 
 
 def parse_command(text: str | None, *, image: bool = True) -> QueryCommand | ServerRequest:
@@ -144,7 +145,7 @@ def parse_command(text: str | None, *, image: bool = True) -> QueryCommand | Ser
     for option in tail:
         if option in options:
             raise InvalidQuery(f"参数 {option} 只能填写一次。")
-        if option == "--text":
+        if option == "--text" or (kind == "vehicles" and option == "--by-category"):
             options[option] = ""
         elif option in {"--limit", "--name", "--rows", "--cols"}:
             options[option] = next(tail, "")
@@ -152,8 +153,11 @@ def parse_command(text: str | None, *, image: bool = True) -> QueryCommand | Ser
             usage = IMAGE_EQUIPMENT_USAGE if image and "--text" not in options else EQUIPMENT_USAGE
             raise InvalidQuery(usage)
     text_only = "--text" in options
+    by_category = "--by-category" in options
     image = image and not text_only
     if "--name" in options:
+        if by_category:
+            raise InvalidQuery("--name 用于具体型号，请去掉 --by-category 后查询。")
         if options.keys() & {"--limit", "--rows", "--cols"}:
             raise InvalidQuery(
                 "按完整名称查询与网格/数量参数冲突，每次只用一种查询方式（原用法每次只用一个选项）。"
@@ -167,14 +171,20 @@ def parse_command(text: str | None, *, image: bool = True) -> QueryCommand | Ser
     if not image:
         if options.keys() & {"--rows", "--cols"}:
             raise InvalidQuery("--rows 和 --cols 仅用于图片模式。")
-        return QueryCommand(kind, player, limit or DEFAULT_EQUIPMENT_LIMIT, text=text_only)
+        return QueryCommand(
+            kind, player, limit or DEFAULT_EQUIPMENT_LIMIT, text=text_only, by_category=by_category
+        )
     cols = _bounded_option(options, "--cols", 3)
     rows = _bounded_option(options, "--rows", 10)
     if limit is not None and cols is None and rows is None:
         rows = (limit + 1) // 2
     grid = EquipmentGrid(rows or 5, cols or 2, limit or MAX_IMAGE_EQUIPMENT)
     return QueryCommand(
-        kind, player, min(limit or DEFAULT_EQUIPMENT_LIMIT, MAX_EQUIPMENT_LIMIT), grid=grid
+        kind,
+        player,
+        min(limit or DEFAULT_EQUIPMENT_LIMIT, MAX_EQUIPMENT_LIMIT),
+        grid=grid,
+        by_category=by_category,
     )
 
 

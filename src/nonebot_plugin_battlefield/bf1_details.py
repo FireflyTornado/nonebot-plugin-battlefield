@@ -58,6 +58,7 @@ class VehicleStats:
     kpm: float | None
     image_url: str | None = None
     source_id: str | None = None
+    is_category: bool = False
 
 
 @dataclass(frozen=True, slots=True)

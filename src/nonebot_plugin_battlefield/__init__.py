@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
 from nonebot import get_driver, get_plugin_config, logger, on_command
@@ -21,6 +22,7 @@ from pydantic import ValidationError
 from .bf1 import BF1Service, BF1Stats, InvalidPersonaID, NoBinding
 from .bf1_aggregate import BF1Aggregate
 from .bf1_servers import ServerDetails, ServerQuery, ServerRequest, ServerResults, ServerSearch
+from .bf1_vehicles import summarize_vehicles
 from .bindings import BindingService, InvalidEAID
 from .commands import InvalidQuery, QueryCommand, parse_command
 from .config import Config
@@ -61,7 +63,8 @@ except ValidationError as exc:
 
 if config.battlefield_name_catalog_path is not None:
     try:
-        load_local_catalog(config.battlefield_name_catalog_path)
+        catalog_count = load_local_catalog(config.battlefield_name_catalog_path)
+        logger.info("[Battlefield] 已验证并加载本地译名表（{} 条）", catalog_count)
     except (OSError, ValueError, RecursionError) as exc:
         logger.warning("[Battlefield] 本地译名表读取失败，使用内置词表（{}）", type(exc).__name__)
 
@@ -87,6 +90,11 @@ _image_config = config.model_copy(
 @driver.on_startup
 async def startup() -> None:
     global bindings, bf1_service, image_service
+    try:
+        installed_version = version("nonebot-plugin-battlefield")
+    except PackageNotFoundError:
+        installed_version = "源码（无安装版本元数据）"
+    logger.info("[Battlefield] 加载版本 {}", installed_version)
     try:
         bf1_service = BF1Service(GameToolsClient(config), None, config)
     except ValueError as exc:
@@ -236,6 +244,12 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
     except sqlite3.Error as exc:
         logger.error("[Battlefield] 战绩查询读取绑定失败（{}）", type(exc).__name__)
         await bf1_command.finish(DB_UNAVAILABLE)
+    if query.by_category:
+        result = summarize_vehicles(result)
+        if result is None:
+            await bf1_command.finish(
+                "当前响应无法验证载具类别汇总。可去掉 --by-category 查询型号。"
+            )
     if images is not None:
         from .rendering.models import player_card
 

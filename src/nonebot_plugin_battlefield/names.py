@@ -47,7 +47,7 @@ def _valid_name(value: object) -> bool:
     )
 
 
-def load_local_catalog(path: Path) -> None:
+def load_local_catalog(path: Path) -> int:
     """Apply an operator-approved version-1 catalog once at import time."""
     global _NAMES
     with path.open("rb") as stream:
@@ -65,11 +65,13 @@ def load_local_catalog(path: Path) -> None:
     if not isinstance(groups, dict) or not isinstance(sources, dict):
         raise ValueError("expected catalog entries and sources")
     merged = {group: entries.copy() for group, entries in CATALOG["entries"].items()}
+    count = 0
     for group, rows in groups.items():
         if group not in merged or not isinstance(rows, dict):
             raise ValueError("invalid catalog group")
         target = merged[group]
         known = {name_key(original): original for original in target}
+        seen = set()
         for original, entry in rows.items():
             if not _valid_name(original) or not isinstance(entry, dict):
                 raise ValueError("invalid catalog record")
@@ -83,13 +85,18 @@ def load_local_catalog(path: Path) -> None:
                 not _valid_name(simplified)
                 or not _valid_name(traditional)
                 or not isinstance(source, str)
+                or not _valid_name(source)
                 or not isinstance(sources.get(source), str)
+                or not sources[source].strip()
                 or not isinstance(aliases, list)
                 or len(aliases) > 16
                 or not all(map(_valid_name, aliases))
             ):
                 raise ValueError("invalid catalog mapping")
             key = name_key(original)
+            if key in seen:
+                raise ValueError("duplicate catalog name")
+            seen.add(key)
             primary = known.setdefault(key, original)
             previous = target.get(primary, {})
             # Preserve the bundled official spelling and include the approved local spellings in search.
@@ -104,7 +111,9 @@ def load_local_catalog(path: Path) -> None:
                     )
                 }
             )
+            count += 1
     _NAMES = _index(merged)
+    return count
 
 
 def display_name(group: str, original: str | None) -> str | None:
@@ -114,6 +123,11 @@ def display_name(group: str, original: str | None) -> str | None:
     if len(matches) == 1:
         return next(iter(matches.values())).get("zh_cn", original)
     return original
+
+
+def bilingual_name(group: str, original: str) -> str:
+    translated = display_name(group, original)
+    return f"{translated}｜{original}" if translated and translated != original else original
 
 
 def matches_name(group: str, original: str, query: str) -> bool:

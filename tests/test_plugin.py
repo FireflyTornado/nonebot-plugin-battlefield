@@ -18,6 +18,7 @@ from nonebot.adapters.onebot.v11 import (
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
 from nonebot.message import handle_event
 
+from nonebot_plugin_battlefield.bf1_vehicles import MODEL_ROSTER
 from nonebot_plugin_battlefield.database import BindingDatabase
 from nonebot_plugin_battlefield.gametools import GameToolsClient
 from tests import driver, plugin
@@ -95,6 +96,21 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                 "gamemode": {"gamemodes": [{"gamemodeName": "Operations", "wins": 3, "losses": 1}]},
                 "stats": {"rank": 75, "kills": 240},
             }
+            if name == "CategoryPlayer" and kind == "vehicles":
+                details["vehicles"] = {
+                    "vehicles": [
+                        {
+                            "vehicleName": f"Model {index}",
+                            "kills": 100,
+                            "destroyed": 2,
+                            "timeIn": 4000,
+                            "image": f"https://eaassets-a.akamaihd.net/a/{key}",
+                        }
+                        for index, key in enumerate(
+                            key for members in MODEL_ROSTER.values() for key in members
+                        )
+                    ]
+                }
             return httpx.Response(200, json={"userName": name, "id": persona_id, **details[kind]})
 
         self.enterContext(patch.object(plugin.module, "database", self.db))
@@ -120,6 +136,17 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
     async def start_plugin(self) -> None:
         await plugin.module.startup()
         self.addAsyncCleanup(plugin.module.shutdown)
+
+    async def test_vehicle_category_command_reuses_model_data(self):
+        await self.start_plugin()
+        category = await self.message("/bf1 vehicles CategoryPlayer --by-category --text")
+        self.assertIn("击杀 900", category)
+        self.assertIn("★ 9", category)
+        model = await self.message('/bf1 vehicles CategoryPlayer --name "Model 0" --text')
+        self.assertIn("Model 0｜击杀 100", model)
+        self.assertEqual(len(self.requests), 1)
+        missing = await self.message("/bf1 vehicles Incomplete --by-category --text")
+        self.assertIn("无法验证载具类别汇总", missing)
 
     async def message(
         self, text: str, *, group_id=None, user_id=10001, anonymous=False, send_count=1
