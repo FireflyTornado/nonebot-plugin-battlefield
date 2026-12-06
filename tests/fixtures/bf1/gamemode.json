@@ -1,0 +1,64 @@
+{
+  "userId": 9000000000002,
+  "avatar": "https://eaavatarservice.akamaized.net/redacted/profile",
+  "userName": "AuditPlayer",
+  "id": 9000000000001,
+  "gamemodes": [
+    {
+      "gamemodeName": "Operations",
+      "wins": 92,
+      "losses": 72,
+      "score": 704475,
+      "winPercent": 56.1
+    },
+    {
+      "gamemodeName": "Shock operations",
+      "wins": 92,
+      "losses": 72,
+      "score": 704475,
+      "winPercent": 56.1
+    },
+    {
+      "gamemodeName": "Conquest",
+      "wins": 29,
+      "losses": 38,
+      "score": 259025,
+      "winPercent": 43.28
+    },
+    {
+      "gamemodeName": "War pigeons",
+      "wins": 0,
+      "losses": 0,
+      "score": 0,
+      "winPercent": 0.0
+    },
+    {
+      "gamemodeName": "Domination",
+      "wins": 0,
+      "losses": 0,
+      "score": 0,
+      "winPercent": 0.0
+    },
+    {
+      "gamemodeName": "Team deathmatch",
+      "wins": 6,
+      "losses": 8,
+      "score": 0,
+      "winPercent": 42.86
+    },
+    {
+      "gamemodeName": "Rush",
+      "wins": 0,
+      "losses": 0,
+      "score": 0,
+      "winPercent": 0.0
+    },
+    {
+      "gamemodeName": "Frontlines",
+      "wins": 0,
+      "losses": 0,
+      "score": 0,
+      "winPercent": 0.0
+    }
+  ]
+}

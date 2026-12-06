@@ -65,6 +65,13 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                     json={"regions": {"ALL": {"amounts": {"soldierAmount": 3, "serverAmount": 1}}}},
                 )
             details = {
+                "all": {
+                    "kills": 888,
+                    "weapons": [{"weaponName": "Aggregate only", "kills": 9}],
+                    "vehicles": [],
+                    "classes": [],
+                    "gamemodes": [],
+                },
                 "weapons": {
                     "weapons": [
                         {"weaponName": "SMLE MKIII", "kills": 99, "accuracy": 22.5},
@@ -152,6 +159,29 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("你已绑定 EAID NextPlayer", await self.message("/bfbind NextPlayer"))
         self.assertIn("已解除", await self.message("/bfunbind"))
         self.assertIn("还没有绑定", await self.message("/bfunbind"))
+
+    async def test_text_matchers_keep_their_routes_with_a_warm_aggregate(self) -> None:
+        await self.start_plugin()
+        self.assertIn("已绑定", await self.message("/bfbind DemoPlayer"))
+        service = plugin.module.bf1_service
+        aggregate = await service.aggregate_for(("OneBot V11", "10001"))
+        self.assertEqual(aggregate.stats.kills, 888)
+        self.assertIn("击杀 240", await self.message("/bf1 战绩"))
+        self.assertIn("SMLE MKIII", await self.message("/bf1 武器"))
+        self.assertIn("Heavy Tank", await self.message("/bf1 载具"))
+        self.assertIn("Scout", await self.message("/bf1 兵种"))
+        self.assertIn("Operations", await self.message("/bf1 模式"))
+        self.assertEqual(
+            [url.path for url in self.requests],
+            [
+                "/bf1/all/",
+                "/bf1/stats/",
+                "/bf1/weapons/",
+                "/bf1/vehicles/",
+                "/bf1/classes/",
+                "/bf1/gamemode/",
+            ],
+        )
 
     async def test_usage_errors_not_found_and_anonymous_messages(self) -> None:
         await self.start_plugin()

@@ -85,15 +85,33 @@ def _entry_line(entry: DetailEntry, rank: int | None) -> str:
     parts = [prefix + _entry_label(entry)]
     if isinstance(entry, ModeStats):
         counts = (("胜", entry.wins), ("负", entry.losses), ("得分", entry.score))
-        ratios = (("胜率", entry.win_percent, "%"),)
+        ratios = (
+            (
+                "胜率",
+                entry.win_percent if entry.win_percent is not None else entry.reported_win_percent,
+                "%",
+            ),
+        )
     else:
         counts = (("击杀", entry.kills),)
         ratios = (("KPM", entry.kpm, ""),)
         if isinstance(entry, WeaponStats):
             counts += (("爆头击杀", entry.headshot_kills),)
             ratios += (
-                ("命中率", entry.accuracy_percent, "%"),
-                ("爆头率", entry.headshot_percent, "%"),
+                (
+                    "命中率",
+                    entry.accuracy_percent
+                    if entry.accuracy_percent is not None
+                    else entry.reported_accuracy_percent,
+                    "%",
+                ),
+                (
+                    "爆头率",
+                    entry.headshot_percent
+                    if entry.headshot_percent is not None
+                    else entry.reported_headshot_percent,
+                    "%",
+                ),
             )
         elif isinstance(entry, VehicleStats):
             counts += (("摧毁载具", entry.destroyed),)

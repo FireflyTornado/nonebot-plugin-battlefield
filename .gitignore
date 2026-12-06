@@ -9,3 +9,6 @@ build/
 dist/
 data/
 *.sqlite3*
+experiments/
+docs/
+tools/

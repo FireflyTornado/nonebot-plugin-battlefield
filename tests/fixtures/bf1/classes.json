@@ -1,0 +1,78 @@
+{
+  "userId": 9000000000002,
+  "avatar": "https://eaavatarservice.akamaized.net/redacted/profile",
+  "userName": "AuditPlayer",
+  "id": 9000000000001,
+  "classes": [
+    {
+      "className": "Scout",
+      "score": 23578,
+      "kills": 31,
+      "kpm": 0.31,
+      "image": "https://cdn.gametools.network/redacted/68a59134e8",
+      "altImage": "https://cdn.gametools.network/redacted/cfd3713e97",
+      "timePlayed": "1:38:50.090000",
+      "secondsPlayed": 5930
+    },
+    {
+      "className": "Support",
+      "score": 637975,
+      "kills": 701,
+      "kpm": 0.54,
+      "image": "https://cdn.gametools.network/redacted/c1d1553265",
+      "altImage": "https://cdn.gametools.network/redacted/9a4bcab1bd",
+      "timePlayed": "21:36:03.200000",
+      "secondsPlayed": 77763
+    },
+    {
+      "className": "Assault",
+      "score": 988134,
+      "kills": 1401,
+      "kpm": 0.7,
+      "image": "https://cdn.gametools.network/redacted/0e3371c7c0",
+      "altImage": "https://cdn.gametools.network/redacted/066db7c116",
+      "timePlayed": "1 day, 9:35:11",
+      "secondsPlayed": 120911
+    },
+    {
+      "className": "Medic",
+      "score": 555278,
+      "kills": 447,
+      "kpm": 0.41,
+      "image": "https://cdn.gametools.network/redacted/67afeb786d",
+      "altImage": "https://cdn.gametools.network/redacted/05f385c864",
+      "timePlayed": "18:15:23.600000",
+      "secondsPlayed": 65723
+    },
+    {
+      "className": "Pilot",
+      "score": 4223,
+      "kills": 0,
+      "kpm": 0.0,
+      "image": "https://cdn.gametools.network/redacted/3ef58cfb0b",
+      "altImage": "https://cdn.gametools.network/redacted/6805e2b922",
+      "timePlayed": "0:22:00.520000",
+      "secondsPlayed": 1320
+    },
+    {
+      "className": "Tanker",
+      "score": 135119,
+      "kills": 6,
+      "kpm": 0.02,
+      "image": "https://cdn.gametools.network/redacted/360442705f",
+      "altImage": "https://cdn.gametools.network/redacted/95d5274c11",
+      "timePlayed": "4:41:28",
+      "secondsPlayed": 16888
+    },
+    {
+      "className": "Cavalry",
+      "score": 39756,
+      "kills": 0,
+      "kpm": 0.0,
+      "image": "https://cdn.gametools.network/redacted/278f2211d2",
+      "altImage": "https://cdn.gametools.network/redacted/220e6c72a3",
+      "timePlayed": "1:53:51.760000",
+      "secondsPlayed": 6831
+    }
+  ]
+}

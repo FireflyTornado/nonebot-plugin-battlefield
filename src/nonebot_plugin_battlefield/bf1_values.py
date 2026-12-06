@@ -1,5 +1,6 @@
 import math
 import re
+from urllib.parse import urlsplit
 
 MAX_INT64 = (1 << 63) - 1
 TIME_PLAYED = re.compile(
@@ -12,6 +13,12 @@ def count(value: object) -> int | None:
     if type(value) is int and 0 <= value <= MAX_INT64:
         return value
     return None
+
+
+def stat_count(value: object) -> int | None:
+    if type(value) is float and 0 <= value <= MAX_INT64 and value.is_integer():
+        return int(value)
+    return count(value)
 
 
 def metric(value: object) -> float | None:
@@ -29,8 +36,31 @@ def label(value: object, limit: int = 64) -> str | None:
     return value.strip() or None
 
 
+def positive_id(value: object) -> int | None:
+    # Do not recover identifiers from JSON floats, which can have lost integer precision.
+    return value if type(value) is int and 1 <= value <= MAX_INT64 else None
+
+
+def asset_url(value: object) -> str | None:
+    url = label(value, 2048)
+    if url is None or any(char.isspace() for char in url) or "\\" in url:
+        return None
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.scheme in {"https", "http"}
+            and parts.hostname
+            and parts.username is None
+            and parts.port != 0
+        ):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
 def played_seconds(seconds: object, formatted: object) -> int | None:
-    numeric = count(seconds)
+    numeric = stat_count(seconds)
     if numeric is not None:
         return numeric
     if isinstance(formatted, str) and (match := TIME_PLAYED.fullmatch(formatted)):
@@ -58,7 +88,13 @@ def win_ratio(wins: int | None, losses: int | None) -> float | None:
     return percent_ratio(wins, wins + losses)
 
 
-def per_minute(value: object, kills: int | None, seconds: int | None) -> float | None:
-    if value is None and kills is not None and seconds:
-        return 60 * kills / seconds
+def quotient(numerator: int | None, denominator: int | None, scale: int = 1) -> float | None:
+    if numerator is not None and denominator:
+        return metric(scale * numerator / denominator)
+    return None
+
+
+def per_minute(value: object, total: int | None, seconds: int | None) -> float | None:
+    if value is None:
+        return quotient(total, seconds, scale=60)
     return metric(value)

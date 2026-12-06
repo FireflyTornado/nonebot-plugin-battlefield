@@ -61,11 +61,22 @@ class DetailParserTests(unittest.TestCase):
             (
                 "weapons",
                 "weapons",
-                WeaponStats("SMLE MKIII", "Bolt action", 80, 1200, 40.5, 12, 15, 4.2),
+                WeaponStats(
+                    "SMLE MKIII",
+                    "Bolt action",
+                    80,
+                    1200,
+                    40.5,
+                    12,
+                    15,
+                    4.2,
+                    shots_fired=100,
+                    shots_hit=30,
+                ),
             ),
             ("vehicles", "vehicles", VehicleStats("Heavy Tank", "Heavy tank", 20, 3, 600, 2.1)),
-            ("classes", "classes", ClassStats("Scout", 24, 120, 1234, 12)),
-            ("modes", "gamemode", ModeStats("Operations", 2, 1, 66.67, 675)),
+            ("classes", "classes", ClassStats("Scout", 24, 120, 1234, 12, spm=617)),
+            ("modes", "gamemode", ModeStats("Operations", 2, 1, 66.67, 675, decided_rounds=3)),
         ):
             with self.subTest(kind=kind):
                 parsed = parse_details(kind, RESPONSES[path] | {"userName": "ExampleEAID"})
@@ -94,7 +105,10 @@ class DetailParserTests(unittest.TestCase):
                 ]
             },
         )
-        self.assertEqual(result.entries[0], WeaponStats("Unused", None, 0, 0, None, 0, None, None))
+        self.assertEqual(
+            result.entries[0],
+            WeaponStats("Unused", None, 0, 0, None, 0, None, None, shots_fired=0, shots_hit=0),
+        )
         reply = format_details(result, "pc", limit=5)
         self.assertIn("击杀 0", reply)
         self.assertIn("爆头击杀 0", reply)
@@ -106,7 +120,9 @@ class DetailParserTests(unittest.TestCase):
         mode = {"gamemodeName": "Unused", "wins": 0, "losses": 0, "winPercent": None}
         self.assertEqual(parse_details("modes", {"gamemodes": [mode]}).entries[0].win_percent, None)
         mode["winPercent"] = 0.0
-        self.assertEqual(parse_details("modes", {"gamemodes": [mode]}).entries[0].win_percent, 0)
+        parsed_mode = parse_details("modes", {"gamemodes": [mode]})
+        self.assertIsNone(parsed_mode.entries[0].win_percent)
+        self.assertIn("胜率 0.00%", format_details(parsed_mode, "pc", limit=5))
 
     def test_formatted_percent_and_reliable_fallbacks(self) -> None:
         weapons = {

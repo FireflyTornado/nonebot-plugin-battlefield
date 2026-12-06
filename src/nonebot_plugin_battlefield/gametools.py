@@ -66,9 +66,13 @@ class GameToolsClient:
         )
         self._limited_until = 0.0
 
+    @property
+    def rate_limited(self) -> bool:
+        return monotonic() < self._limited_until
+
     async def get_json(self, path: str, params: dict[str, str]) -> dict[str, object]:
         for attempt in (1, 2):
-            if monotonic() < self._limited_until:
+            if self.rate_limited:
                 raise GameToolsError(Failure.RATE_LIMITED)
             try:
                 async with asyncio.timeout(self.request_timeout):

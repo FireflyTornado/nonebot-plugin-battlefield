@@ -1,10 +1,22 @@
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import ClassVar, Literal
 
 from nonebot import logger
 
-from .bf1_values import count, label, per_minute, percent, percent_ratio, played_seconds, win_ratio
+from .bf1_values import (
+    asset_url,
+    label,
+    metric,
+    per_minute,
+    percent,
+    percent_ratio,
+    played_seconds,
+    quotient,
+    stat_count,
+    win_ratio,
+)
 from .gametools import Failure, GameToolsError
 
 DetailKind = Literal["weapons", "vehicles", "classes", "modes"]
@@ -25,6 +37,12 @@ class WeaponStats:
     headshot_kills: int | None
     headshot_percent: float | None
     kpm: float | None
+    image_url: str | None = None
+    shots_fired: int | None = None
+    shots_hit: int | None = None
+    hits_per_kill: float | None = None
+    reported_accuracy_percent: float | None = field(default=None, compare=False, repr=False)
+    reported_headshot_percent: float | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +53,7 @@ class VehicleStats:
     destroyed: int | None
     seconds_played: int | None
     kpm: float | None
+    image_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +63,10 @@ class ClassStats:
     seconds_played: int | None
     score: int | None
     kpm: float | None
+    image_url: str | None = None
+    alt_image_url: str | None = None
+    spm: float | None = None
+    career_time_percent: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +76,8 @@ class ModeStats:
     losses: int | None
     win_percent: float | None
     score: int | None
+    decided_rounds: int | None = None
+    reported_win_percent: float | None = field(default=None, compare=False, repr=False)
 
 
 DetailEntry = WeaponStats | VehicleStats | ClassStats | ModeStats
@@ -63,60 +88,131 @@ class DetailStats:
     kind: DetailKind
     player_name: str | None
     entries: tuple[DetailEntry, ...]
+    platform: str | None = None
+    queried_at: datetime | None = field(default=None, compare=False)
+    skipped_rows: int = 0
+    source: ClassVar[str] = "GameTools"
+
+
+def _hits_per_kill(value: object, hits: int | None, kills: int | None) -> float | None:
+    if not kills:
+        return None
+    computed = quotient(hits, kills)
+    if value is None:
+        return computed
+    reported = metric(value)
+    if reported is not None and computed is not None and abs(reported - computed) > 0.0051:
+        logger.debug("[Battlefield] BF1 武器每击杀命中数与命中及击杀计数不一致")
+        return None
+    return reported
 
 
 def _weapon(row: dict[str, object]) -> WeaponStats | None:
     name = label(row.get("weaponName"), MAX_EQUIPMENT_NAME)
-    kills = count(row.get("kills"))
-    seconds = count(row.get("timeEquipped"))
-    headshots = count(row.get("headshotKills"))
+    kills = stat_count(row.get("kills"))
+    seconds = stat_count(row.get("timeEquipped"))
+    headshots = stat_count(row.get("headshotKills"))
+    shots_fired = stat_count(row.get("shotsFired"))
+    shots_hit = stat_count(row.get("shotsHit"))
     accuracy_value = row.get("accuracy")
     accuracy = percent(accuracy_value)
     if accuracy_value is None:
-        accuracy = percent_ratio(count(row.get("shotsHit")), count(row.get("shotsFired")))
+        accuracy = percent_ratio(shots_hit, shots_fired)
     headshot_value = row.get("headshots")
     headshot_percent = percent(headshot_value)
     if headshot_value is None:
         headshot_percent = percent_ratio(headshots, kills)
     kpm = per_minute(row.get("killsPerMinute"), kills, seconds)
+    hits_per_kill = _hits_per_kill(row.get("hitVKills"), shots_hit, kills)
     if name is None or all(
-        v is None for v in (kills, seconds, accuracy, headshots, headshot_percent, kpm)
+        v is None
+        for v in (
+            kills,
+            seconds,
+            accuracy,
+            headshots,
+            headshot_percent,
+            kpm,
+            shots_fired,
+            shots_hit,
+        )
     ):
         return None
     return WeaponStats(
-        name, label(row.get("type")), kills, seconds, accuracy, headshots, headshot_percent, kpm
+        name,
+        label(row.get("type")),
+        kills,
+        seconds,
+        None if shots_fired == 0 else accuracy,
+        headshots,
+        None if kills == 0 else headshot_percent,
+        kpm,
+        image_url=asset_url(row.get("image")),
+        shots_fired=shots_fired,
+        shots_hit=shots_hit,
+        hits_per_kill=hits_per_kill,
+        reported_accuracy_percent=accuracy if shots_fired == 0 else None,
+        reported_headshot_percent=headshot_percent if kills == 0 else None,
     )
 
 
 def _vehicle(row: dict[str, object]) -> VehicleStats | None:
     name = label(row.get("vehicleName"), MAX_EQUIPMENT_NAME)
-    kills, destroyed, seconds = (count(row.get(key)) for key in ("kills", "destroyed", "timeIn"))
+    kills, destroyed, seconds = (
+        stat_count(row.get(key)) for key in ("kills", "destroyed", "timeIn")
+    )
     kpm = per_minute(row.get("killsPerMinute"), kills, seconds)
     if name is None or all(v is None for v in (kills, destroyed, seconds, kpm)):
         return None
-    return VehicleStats(name, label(row.get("type")), kills, destroyed, seconds, kpm)
+    return VehicleStats(
+        name,
+        label(row.get("type")),
+        kills,
+        destroyed,
+        seconds,
+        kpm,
+        image_url=asset_url(row.get("image")),
+    )
 
 
 def _class(row: dict[str, object]) -> ClassStats | None:
     name = label(row.get("className"))
-    kills, score = count(row.get("kills")), count(row.get("score"))
+    kills, score = stat_count(row.get("kills")), stat_count(row.get("score"))
     seconds = played_seconds(row.get("secondsPlayed"), row.get("timePlayed"))
     kpm = per_minute(row.get("kpm"), kills, seconds)
     if name is None or all(v is None for v in (kills, seconds, score, kpm)):
         return None
-    return ClassStats(name, kills, seconds, score, kpm)
+    return ClassStats(
+        name,
+        kills,
+        seconds,
+        score,
+        kpm,
+        image_url=asset_url(row.get("image")),
+        alt_image_url=asset_url(row.get("altImage")),
+        spm=quotient(score, seconds, scale=60),
+    )
 
 
 def _mode(row: dict[str, object]) -> ModeStats | None:
     name = label(row.get("gamemodeName"))
-    wins, losses, score = (count(row.get(key)) for key in ("wins", "losses", "score"))
+    wins, losses, score = (stat_count(row.get(key)) for key in ("wins", "losses", "score"))
     win_value = row.get("winPercent")
     win_percent = percent(win_value)
     if win_value is None:
         win_percent = win_ratio(wins, losses)
     if name is None or all(v is None for v in (wins, losses, win_percent, score)):
         return None
-    return ModeStats(name, wins, losses, win_percent, score)
+    rounds = stat_count(wins + losses) if wins is not None and losses is not None else None
+    return ModeStats(
+        name,
+        wins,
+        losses,
+        None if rounds == 0 else win_percent,
+        score,
+        decided_rounds=rounds,
+        reported_win_percent=win_percent if rounds == 0 else None,
+    )
 
 
 PARSERS: dict[DetailKind, tuple[str, Callable[[dict[str, object]], DetailEntry | None]]] = {
@@ -127,7 +223,14 @@ PARSERS: dict[DetailKind, tuple[str, Callable[[dict[str, object]], DetailEntry |
 }
 
 
-def parse_details(kind: DetailKind, data: dict[str, object]) -> DetailStats:
+def parse_details(
+    kind: DetailKind,
+    data: dict[str, object],
+    *,
+    platform: str | None = None,
+    queried_at: datetime | None = None,
+    career_seconds: int | None = None,
+) -> DetailStats:
     key, parse = PARSERS[kind]
     rows = data.get(key)
     if not isinstance(rows, list) or len(rows) > MAX_DETAIL_ROWS:
@@ -139,9 +242,19 @@ def parse_details(kind: DetailKind, data: dict[str, object]) -> DetailStats:
     if rows and not entries:
         logger.warning("[Battlefield] BF1 {} 列表没有可用记录", kind)
         raise GameToolsError(Failure.INVALID_DATA)
-    if len(entries) != len(rows):
-        logger.debug("[Battlefield] BF1 {} 跳过 {} 条无效记录", kind, len(rows) - len(entries))
-    return DetailStats(kind, label(data.get("userName")), entries)
+    skipped_rows = len(rows) - len(entries)
+    if skipped_rows:
+        logger.debug("[Battlefield] BF1 {} 跳过 {} 条无效记录", kind, skipped_rows)
+    if kind == "classes" and career_seconds:
+        entries = tuple(
+            replace(entry, career_time_percent=percent_ratio(entry.seconds_played, career_seconds))
+            if isinstance(entry, ClassStats)
+            else entry
+            for entry in entries
+        )
+    return DetailStats(
+        kind, label(data.get("userName")), entries, platform, queried_at, skipped_rows
+    )
 
 
 def equipment_matches(entries: tuple[DetailEntry, ...], name: str) -> tuple[DetailEntry, ...]:

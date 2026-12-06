@@ -1,0 +1,404 @@
+{
+  "userId": 9000000000002,
+  "avatar": "https://eaavatarservice.akamaized.net/redacted/profile",
+  "userName": "AuditPlayer",
+  "id": 9000000000001,
+  "vehicles": [
+    {
+      "vehicleName": "A7v heavy tank",
+      "type": "Heavy tank",
+      "image": "https://eaassets-a.akamaihd.net/redacted/c9068b42c7",
+      "kills": 7,
+      "killsPerMinute": 0.36,
+      "destroyed": 1,
+      "timeIn": 1165
+    },
+    {
+      "vehicleName": "Mark v landship",
+      "type": "Landship",
+      "image": "https://eaassets-a.akamaihd.net/redacted/effe680354",
+      "kills": 68,
+      "killsPerMinute": 0.61,
+      "destroyed": 6,
+      "timeIn": 6729
+    },
+    {
+      "vehicleName": "Ft-17 light tank",
+      "type": "Light tank",
+      "image": "https://eaassets-a.akamaihd.net/redacted/b12fe5823b",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "Artillery truck",
+      "type": "Artillery truck",
+      "image": "https://eaassets-a.akamaihd.net/redacted/0e3e1a3e47",
+      "kills": 15,
+      "killsPerMinute": 0.19,
+      "destroyed": 9,
+      "timeIn": 4704
+    },
+    {
+      "vehicleName": "St chamond",
+      "type": "Assault tank",
+      "image": "https://eaassets-a.akamaihd.net/redacted/eaf821f8fb",
+      "kills": 181,
+      "killsPerMinute": 0.71,
+      "destroyed": 5,
+      "timeIn": 15208
+    },
+    {
+      "vehicleName": "Putilov garford",
+      "type": "Assault truck",
+      "image": "https://eaassets-a.akamaihd.net/redacted/2223ba8c77",
+      "kills": 6,
+      "killsPerMinute": 0.31,
+      "destroyed": 0,
+      "timeIn": 1179
+    },
+    {
+      "vehicleName": "Halberstadt cl. ii attack plane",
+      "type": "Attack plane",
+      "image": "https://eaassets-a.akamaihd.net/redacted/5dd5dc7df8",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 69
+    },
+    {
+      "vehicleName": "Bristol f2.b attack plane",
+      "type": "Attack plane",
+      "image": "https://eaassets-a.akamaihd.net/redacted/a8e5dc989a",
+      "kills": 11,
+      "killsPerMinute": 0.32,
+      "destroyed": 6,
+      "timeIn": 2069
+    },
+    {
+      "vehicleName": "A.e.f 2-a2 attack plane",
+      "type": "Attack plane",
+      "image": "https://eaassets-a.akamaihd.net/redacted/d8fc65dc8a",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 55
+    },
+    {
+      "vehicleName": "Rumpler c.i attack plane",
+      "type": "Attack plane",
+      "image": "https://eaassets-a.akamaihd.net/redacted/66f100dab2",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 607
+    },
+    {
+      "vehicleName": "Gotha g.iv bomber",
+      "type": "Bomber",
+      "image": "https://eaassets-a.akamaihd.net/redacted/8c8dfb983e",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 185
+    },
+    {
+      "vehicleName": "Caproni ca.5 bomber",
+      "type": "Bomber",
+      "image": "https://eaassets-a.akamaihd.net/redacted/8524f18e85",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 134
+    },
+    {
+      "vehicleName": "Airco dh.10",
+      "type": "Bomber",
+      "image": "https://eaassets-a.akamaihd.net/redacted/57de0f5e34",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 463
+    },
+    {
+      "vehicleName": "Hansa-brandenburg g.i",
+      "type": "Bomber",
+      "image": "https://eaassets-a.akamaihd.net/redacted/0469494c5c",
+      "kills": 1,
+      "killsPerMinute": 0.11,
+      "destroyed": 1,
+      "timeIn": 561
+    },
+    {
+      "vehicleName": "Spad s xiii fighter",
+      "type": "Fighter",
+      "image": "https://eaassets-a.akamaihd.net/redacted/a68675fde4",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "Sopwith camel fighter",
+      "type": "Fighter",
+      "image": "https://eaassets-a.akamaihd.net/redacted/4dec85f07e",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 180
+    },
+    {
+      "vehicleName": "Dr.1 fighter",
+      "type": "Fighter",
+      "image": "https://eaassets-a.akamaihd.net/redacted/bb0781d396",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "Albatros diii  fighter",
+      "type": "Fighter",
+      "image": "https://eaassets-a.akamaihd.net/redacted/d23d567303",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 53
+    },
+    {
+      "vehicleName": "Ilya muromets",
+      "type": "Heavy bomber",
+      "image": "https://eaassets-a.akamaihd.net/redacted/961f6fe1e6",
+      "kills": 5,
+      "killsPerMinute": 0.15,
+      "destroyed": 2,
+      "timeIn": 1999
+    },
+    {
+      "vehicleName": "C-class airship",
+      "type": "Airship",
+      "image": "https://eaassets-a.akamaihd.net/redacted/6737b379c5",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 54
+    },
+    {
+      "vehicleName": "M30 scout",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/14dfcff3fc",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "37/95 scout",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/9eab3744fa",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "Kft scout",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/fd386092d2",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 21
+    },
+    {
+      "vehicleName": "Mc 18j sidecar",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/1bf73aa4f0",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 355
+    },
+    {
+      "vehicleName": "Mc 3.5hp sidecar",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/c71ef573b1",
+      "kills": 2,
+      "killsPerMinute": 0.31,
+      "destroyed": 0,
+      "timeIn": 386
+    },
+    {
+      "vehicleName": "Rnas armored car",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/d9ac4cbcee",
+      "kills": 7,
+      "killsPerMinute": 0.25,
+      "destroyed": 0,
+      "timeIn": 1647
+    },
+    {
+      "vehicleName": "Romfell armored car",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/943a4c8ed4",
+      "kills": 2,
+      "killsPerMinute": 0.2,
+      "destroyed": 0,
+      "timeIn": 594
+    },
+    {
+      "vehicleName": "Ev4 armored car",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/4a69fe47a7",
+      "kills": 2,
+      "killsPerMinute": 0.63,
+      "destroyed": 0,
+      "timeIn": 190
+    },
+    {
+      "vehicleName": "F.t. armored car",
+      "type": "Land vehicle",
+      "image": "https://eaassets-a.akamaihd.net/redacted/872b507039",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 54
+    },
+    {
+      "vehicleName": "M.a.s. torpedo boat",
+      "type": "Boat",
+      "image": "https://eaassets-a.akamaihd.net/redacted/29df64055b",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 644
+    },
+    {
+      "vehicleName": "Y lighter landing craft",
+      "type": "Boat",
+      "image": "https://eaassets-a.akamaihd.net/redacted/3d010e6e1e",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 61
+    },
+    {
+      "vehicleName": "L-class destroyer",
+      "type": "Destroyer",
+      "image": "https://eaassets-a.akamaihd.net/redacted/c56310d34e",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "Fk 96 field gun",
+      "type": "Stationary weapon",
+      "image": "https://eaassets-a.akamaihd.net/redacted/184e02b779",
+      "kills": 25,
+      "killsPerMinute": 0.62,
+      "destroyed": 4,
+      "timeIn": 2435
+    },
+    {
+      "vehicleName": "Fortress gun",
+      "type": "Stationary weapon",
+      "image": "https://eaassets-a.akamaihd.net/redacted/ed22660fb4",
+      "kills": 10,
+      "killsPerMinute": 1.03,
+      "destroyed": 1,
+      "timeIn": 580
+    },
+    {
+      "vehicleName": "Qf 1 aa",
+      "type": "Stationary weapon",
+      "image": "https://eaassets-a.akamaihd.net/redacted/a2531584a6",
+      "kills": 1,
+      "killsPerMinute": 0.1,
+      "destroyed": 0,
+      "timeIn": 580
+    },
+    {
+      "vehicleName": "Heavy machine gun",
+      "type": "Stationary weapon",
+      "image": "https://eaassets-a.akamaihd.net/redacted/aaa46c9a0b",
+      "kills": 2,
+      "killsPerMinute": 0.56,
+      "destroyed": 0,
+      "timeIn": 214
+    },
+    {
+      "vehicleName": "He auto-cannon",
+      "type": "Stationary weapon",
+      "image": "https://eaassets-a.akamaihd.net/redacted/d5bf05d2d4",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "Bl 9.2 siege gun",
+      "type": "Stationary weapon",
+      "image": "https://eaassets-a.akamaihd.net/redacted/c591af02a0",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "305/52 o coastal gun",
+      "type": "Stationary weapon",
+      "image": "https://eaassets-a.akamaihd.net/redacted/265bf83fdb",
+      "kills": 0,
+      "killsPerMinute": 0,
+      "destroyed": 0,
+      "timeIn": 0
+    },
+    {
+      "vehicleName": "Airship l30",
+      "type": "Behemoth",
+      "image": "https://eaassets-a.akamaihd.net/redacted/4997035a7e",
+      "kills": 18,
+      "killsPerMinute": 1.47,
+      "destroyed": 2,
+      "timeIn": 733
+    },
+    {
+      "vehicleName": "Armored train",
+      "type": "Behemoth",
+      "image": "https://eaassets-a.akamaihd.net/redacted/db012cfaa3",
+      "kills": 12,
+      "killsPerMinute": 0.88,
+      "destroyed": 1,
+      "timeIn": 820
+    },
+    {
+      "vehicleName": "Dreadnought",
+      "type": "Behemoth",
+      "image": "https://eaassets-a.akamaihd.net/redacted/7ae96a7077",
+      "kills": 3,
+      "killsPerMinute": 0.59,
+      "destroyed": 0,
+      "timeIn": 304
+    },
+    {
+      "vehicleName": "Char 2c",
+      "type": "Behemoth",
+      "image": "https://eaassets-a.akamaihd.net/redacted/bb969bfd58",
+      "kills": 0,
+      "killsPerMinute": 0.0,
+      "destroyed": 0,
+      "timeIn": 162
+    },
+    {
+      "vehicleName": "Horse",
+      "type": "Horse",
+      "image": "https://eaassets-a.akamaihd.net/redacted/a000c74a10",
+      "kills": 59,
+      "killsPerMinute": 0.5,
+      "destroyed": 3,
+      "timeIn": 7061
+    }
+  ]
+}
