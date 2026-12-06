@@ -21,6 +21,7 @@ class Failure(Enum):
     RATE_LIMITED = "rate_limited"
     API_UNAVAILABLE = "upstream_unavailable"
     INVALID_DATA = "invalid_data"
+    IDENTITY_MISMATCH = "identity_mismatch"
     BUSY = "busy"
 
 

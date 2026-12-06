@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nonebot-plugin-battlefield"
-version = "0.4.0.dev0"
+version = "0.4.0.dev1"
 description = "Battlefield 1 player and server queries for NoneBot2"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,6 +27,7 @@ where = ["src"]
 namespaces = false
 
 [tool.setuptools.package-data]
+"nonebot_plugin_battlefield" = ["catalog/bf1-v1.json"]
 "nonebot_plugin_battlefield.rendering" = [
     "resources/NotoSansSC.ttf",
     "resources/OFL.txt",

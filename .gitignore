@@ -11,16 +11,21 @@ __pycache__/
 .coverage
 .coverage.*
 htmlcov/
+*.log
 *.egg-info/
 build/
 dist/
+/*.whl
+/*.tar.gz
 data/
 *.sqlite3*
 /experiments/
 /docs/
 /tools/
 
-# Only the reviewed runtime assets belong in Git and the distribution.
+# Only the reviewed runtime catalog and assets belong in Git and the distribution.
+/src/nonebot_plugin_battlefield/catalog/*
+!/src/nonebot_plugin_battlefield/catalog/bf1-v1.json
 /src/nonebot_plugin_battlefield/rendering/resources/*
 !/src/nonebot_plugin_battlefield/rendering/resources/NotoSansSC.ttf
 !/src/nonebot_plugin_battlefield/rendering/resources/OFL.txt

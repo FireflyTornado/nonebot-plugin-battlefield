@@ -1,2 +1,10 @@
-include .env.example
+prune build
+prune data
+prune dist
+prune docs
+prune experiments
+prune scripts
 prune tests
+prune tools
+global-exclude .env .env.* *.sqlite3* *.py[cod] *.log
+include .env.example

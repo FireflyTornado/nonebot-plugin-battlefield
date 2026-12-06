@@ -22,6 +22,7 @@ class Config(BaseModel):
     battlefield_image_cache_mib: int = Field(default=128, ge=0, le=1024)
     battlefield_image_assets_dir: Path | None = None
     battlefield_image_font_path: Path | None = None
+    battlefield_name_catalog_path: Path | None = None
     battlefield_remote_images: bool = False
     battlefield_asset_workers: int = Field(default=4, ge=1, le=8)
     battlefield_asset_timeout: float = Field(default=3, gt=0, le=15)

@@ -75,7 +75,9 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
             requests.append(request)
             return httpx.Response(200, json=PAYLOAD)
 
-        service = self.make_service(respond, battlefield_api_base_url="https://example.test/api")
+        service = self.make_service(
+            respond, battlefield_api_base_url="https://example.test/api", battlefield_cache_ttl=0
+        )
         by_name = await service.get_stats("DemoPlayer")
         by_id = await service.get_stats(1234567890123)
         self.assertEqual(by_name, by_id)
@@ -92,21 +94,21 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
 
         def respond(request):
             names.append(request.url.params["name"])
-            return httpx.Response(200, json=PAYLOAD)
+            return httpx.Response(200, json=PAYLOAD | {"userName": names[-1]})
 
         service = self.make_service(respond)
-        self.bindings.get.return_value = None
+        self.bindings.lookup.return_value = None
         with self.assertRaises(NoBinding):
             await service.stats_for(USER)
         self.assertEqual(names, [])
-        self.bindings.get.return_value = "BoundPlayer"
+        self.bindings.lookup.return_value = ("BoundPlayer", None)
         await service.stats_for(USER)
         self.bindings.reset_mock()
         await service.stats_for(USER, "OtherPlayer")
         self.assertEqual(names, ["BoundPlayer", "OtherPlayer"])
         self.assertEqual(self.bindings.mock_calls, [])
 
-    async def test_not_found_is_not_retried_or_cached(self) -> None:
+    async def test_not_found_uses_one_identity_probe_without_caching_the_miss(self) -> None:
         calls = 0
 
         def respond(request):
@@ -115,7 +117,7 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(404, json={"errors": ["Player not found"]})
 
         service = self.make_service(respond)
-        for expected_calls in (1, 2):
+        for expected_calls in (2, 4):
             with self.assertRaises(GameToolsError) as caught:
                 await service.get_stats("MissingPlayer")
             self.assertIs(caught.exception.reason, Failure.NOT_FOUND)
@@ -150,7 +152,10 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rate_limit_cooldown_is_shared_between_names(self) -> None:
         responses = iter(
-            [httpx.Response(429, headers={"Retry-After": "10"}), httpx.Response(200, json=PAYLOAD)]
+            [
+                httpx.Response(429, headers={"Retry-After": "10"}),
+                httpx.Response(200, json=PAYLOAD | {"userName": "OtherPlayer"}),
+            ]
         )
         handler = AsyncMock(side_effect=lambda request: next(responses))
         service = self.make_service(handler)
@@ -187,9 +192,13 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
             side_effect=[
                 httpx.Response(200, content=b"{broken"),
                 httpx.Response(200, json=[]),
-                httpx.Response(200, json={"userName": "Partial", "rank": "unknown"}),
+                httpx.Response(
+                    200, json={"userName": "DemoPlayer", "id": PAYLOAD["id"], "rank": "unknown"}
+                ),
                 httpx.Response(200, content=b'{"kills": 0, "extra": NaN}'),
-                httpx.Response(200, json={"kills": 0}),
+                httpx.Response(
+                    200, json={"kills": 0, "userName": "DemoPlayer", "id": PAYLOAD["id"]}
+                ),
             ]
         )
         service = self.make_service(handler)
@@ -200,7 +209,7 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(handler.await_count, expected_calls)
         stats = await service.get_stats("DemoPlayer")
         self.assertEqual(stats.kills, 0)
-        self.assertIsNone(stats.player_name)
+        self.assertEqual(stats.player_name, "DemoPlayer")
 
     async def test_cache_expires_at_ttl(self) -> None:
         handler = AsyncMock(

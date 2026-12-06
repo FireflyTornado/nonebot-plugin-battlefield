@@ -46,6 +46,7 @@ VEHICLE = {
 }
 CLASS = {"className": "Scout", "kills": 24, "score": 1234, "timePlayed": "0:02:00.125000"}
 MODE = {"gamemodeName": "Operations", "wins": 2, "losses": 1, "winPercent": 66.67, "score": 675}
+IDENTITY = {"userName": "ExampleEAID", "id": 794397421}
 RESPONSES = {
     "stats": {"rank": 123},
     "weapons": {"weapons": [WEAPON]},
@@ -266,7 +267,11 @@ class DetailRequestsTests(unittest.IsolatedAsyncioTestCase):
 
         def respond(request):
             requests.append(request.url)
-            return httpx.Response(200, json=RESPONSES[request.url.path.split("/")[-2]])
+            payload = IDENTITY | RESPONSES[request.url.path.split("/")[-2]]
+            return httpx.Response(
+                200,
+                json=payload | {"userName": request.url.params.get("name", IDENTITY["userName"])},
+            )
 
         service = self.make_service(
             respond, battlefield_default_language="en-us", battlefield_default_platform="ps4"
@@ -338,8 +343,8 @@ class DetailRequestsTests(unittest.IsolatedAsyncioTestCase):
         handler = AsyncMock(
             side_effect=[
                 httpx.ConnectError("fixture"),
-                httpx.Response(200, json={"weapons": [None]}),
-                httpx.Response(200, json={"weapons": []}),
+                httpx.Response(200, json=IDENTITY | {"weapons": [None]}),
+                httpx.Response(200, json=IDENTITY | {"weapons": []}),
             ]
         )
         service = self.make_service(handler)
@@ -368,7 +373,7 @@ class DetailRequestsTests(unittest.IsolatedAsyncioTestCase):
         handler = AsyncMock(
             side_effect=[
                 httpx.Response(200, stream=body),
-                httpx.Response(200, json=RESPONSES["weapons"]),
+                httpx.Response(200, json=IDENTITY | RESPONSES["weapons"]),
             ]
         )
         service = self.make_service(handler)

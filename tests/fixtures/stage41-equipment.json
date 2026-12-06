@@ -1,0 +1,225 @@
+{
+  "all": {
+    "id": 9000000000041,
+    "userId": 9000000000042,
+    "userName": "Stage41Fixture",
+    "avatar": "https://eaavatarservice.akamaized.net/redacted/stage41-profile",
+    "kills": 0,
+    "weapons": [
+      {
+        "weaponName": "Mortar — HE",
+        "type": "Gadget",
+        "kills": 350,
+        "timeEquipped": 21950,
+        "headshotKills": 0,
+        "shotsFired": 1191,
+        "shotsHit": 0
+      },
+      {
+        "weaponName": "Anti-Tank Grenade",
+        "type": "Gadget",
+        "kills": 103,
+        "timeEquipped": 8916,
+        "headshotKills": 0,
+        "shotsFired": 2478,
+        "shotsHit": 580
+      },
+      {
+        "weaponName": "Dynamite",
+        "type": "Gadget",
+        "kills": 97,
+        "timeEquipped": 6799,
+        "headshotKills": 0,
+        "shotsFired": 1601,
+        "shotsHit": 255
+      },
+      {
+        "weaponName": "M1909 Benét–Mercié Telescopic",
+        "type": "Lmg",
+        "kills": 217,
+        "timeEquipped": 31918,
+        "headshotKills": 28,
+        "shotsFired": 23125,
+        "shotsHit": 1398
+      },
+      {
+        "weaponName": "Bayonet Charge",
+        "type": "Melee",
+        "kills": 314,
+        "timeEquipped": 0,
+        "headshotKills": 0,
+        "shotsFired": 0,
+        "shotsHit": 314
+      },
+      {
+        "weaponName": "Pickaxe",
+        "type": "Melee",
+        "kills": 391,
+        "timeEquipped": 1789,
+        "headshotKills": 3,
+        "shotsFired": 2009,
+        "shotsHit": 741
+      },
+      {
+        "weaponName": "Improvised Grenade",
+        "type": "Grenade",
+        "kills": 385,
+        "timeEquipped": 3891,
+        "headshotKills": 0,
+        "shotsFired": 6130,
+        "shotsHit": 2253
+      }
+    ],
+    "vehicles": [
+      {
+        "vehicleName": "St chamond",
+        "type": "Assault tank",
+        "kills": 990,
+        "timeIn": 71130,
+        "destroyed": 156
+      },
+      {
+        "vehicleName": "Halberstadt cl. ii attack plane",
+        "type": "Attack plane",
+        "kills": 452,
+        "timeIn": 40265,
+        "destroyed": 132
+      },
+      {
+        "vehicleName": "Bristol f2.b attack plane",
+        "type": "Attack plane",
+        "kills": 698,
+        "timeIn": 96774,
+        "destroyed": 266
+      },
+      {
+        "vehicleName": "Rumpler c.i attack plane",
+        "type": "Attack plane",
+        "kills": 729,
+        "timeIn": 87669,
+        "destroyed": 242
+      },
+      {
+        "vehicleName": "Heavy machine gun",
+        "type": "Stationary weapon",
+        "kills": 106,
+        "timeIn": 5430,
+        "destroyed": 1
+      }
+    ]
+  },
+  "weapons": {
+    "id": 9000000000041,
+    "userId": 9000000000042,
+    "userName": "Stage41Fixture",
+    "avatar": "https://eaavatarservice.akamaized.net/redacted/stage41-profile",
+    "weapons": [
+      {
+        "weaponName": "Mortar — HE",
+        "type": "Gadget",
+        "kills": 350,
+        "timeEquipped": 21950,
+        "headshotKills": 0,
+        "shotsFired": 1191,
+        "shotsHit": 0
+      },
+      {
+        "weaponName": "Anti-Tank Grenade",
+        "type": "Gadget",
+        "kills": 103,
+        "timeEquipped": 8916,
+        "headshotKills": 0,
+        "shotsFired": 2478,
+        "shotsHit": 580
+      },
+      {
+        "weaponName": "Dynamite",
+        "type": "Gadget",
+        "kills": 97,
+        "timeEquipped": 6799,
+        "headshotKills": 0,
+        "shotsFired": 1601,
+        "shotsHit": 255
+      },
+      {
+        "weaponName": "M1909 Benét–Mercié Telescopic",
+        "type": "Lmg",
+        "kills": 217,
+        "timeEquipped": 31918,
+        "headshotKills": 28,
+        "shotsFired": 23125,
+        "shotsHit": 1398
+      },
+      {
+        "weaponName": "Bayonet Charge",
+        "type": "Melee",
+        "kills": 314,
+        "timeEquipped": 0,
+        "headshotKills": 0,
+        "shotsFired": 0,
+        "shotsHit": 314
+      },
+      {
+        "weaponName": "Pickaxe",
+        "type": "Melee",
+        "kills": 391,
+        "timeEquipped": 1789,
+        "headshotKills": 3,
+        "shotsFired": 2009,
+        "shotsHit": 741
+      },
+      {
+        "weaponName": "Improvised Grenade",
+        "type": "Grenade",
+        "kills": 385,
+        "timeEquipped": 3891,
+        "headshotKills": 0,
+        "shotsFired": 6130,
+        "shotsHit": 2253
+      }
+    ]
+  },
+  "vehicles": {
+    "id": 9000000000041,
+    "userId": 9000000000042,
+    "userName": "Stage41Fixture",
+    "avatar": "https://eaavatarservice.akamaized.net/redacted/stage41-profile",
+    "vehicles": [
+      {
+        "vehicleName": "St chamond",
+        "type": "Assault tank",
+        "kills": 990,
+        "timeIn": 71130,
+        "destroyed": 156
+      },
+      {
+        "vehicleName": "Halberstadt cl. ii attack plane",
+        "type": "Attack plane",
+        "kills": 452,
+        "timeIn": 40265,
+        "destroyed": 132
+      },
+      {
+        "vehicleName": "Bristol f2.b attack plane",
+        "type": "Attack plane",
+        "kills": 698,
+        "timeIn": 96774,
+        "destroyed": 266
+      },
+      {
+        "vehicleName": "Rumpler c.i attack plane",
+        "type": "Attack plane",
+        "kills": 729,
+        "timeIn": 87669,
+        "destroyed": 242
+      },
+      {
+        "vehicleName": "Heavy machine gun",
+        "type": "Stationary weapon",
+        "kills": 106,
+        "timeIn": 5430,
+        "destroyed": 1
+      }
+    ]
+  }
+}

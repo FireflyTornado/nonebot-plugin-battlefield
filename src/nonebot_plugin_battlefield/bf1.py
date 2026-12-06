@@ -24,7 +24,7 @@ from .bf1_servers import (
 )
 from .bf1_stats import BF1Stats as BF1Stats
 from .bf1_stats import parse_stats as parse_stats
-from .bf1_values import MAX_INT64
+from .bf1_values import MAX_INT64, asset_url, label, positive_id
 from .bindings import BindingService, validate_eaid
 from .config import Config
 from .database import UserKey
@@ -105,6 +105,7 @@ class BF1Service:
         self.server_ttl = config.battlefield_server_cache_ttl
         self.status_ttl = config.battlefield_status_cache_ttl
         self._cache: OrderedDict[Lookup, CachedResult] = OrderedDict()
+        self._names: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
         self._in_flight: dict[Lookup, asyncio.Task[Result]] = {}
         self._closed = False
 
@@ -122,48 +123,84 @@ class BF1Service:
         *,
         reuse_aggregate: bool = False,
     ) -> QueryResult:
-        params = await self._player_params(user, player)
+        params, binding = await self._player_params(user, player)
         key = _player_lookup(kind, params)
-        return cast(QueryResult, await self._query(key, reuse_aggregate=reuse_aggregate))
+        result = cast(QueryResult, await self._query(key, reuse_aggregate=reuse_aggregate))
+        await self._remember_binding(binding, result.persona_id, params["platform"])
+        return result
 
     async def aggregate_for(
         self, user: UserKey | None, player: Player | None = None
     ) -> BF1Aggregate:
-        params = await self._player_params(user, player)
-        return cast(BF1Aggregate, await self._query(_player_lookup("all", params)))
+        params, binding = await self._player_params(user, player)
+        result = cast(BF1Aggregate, await self._query(_player_lookup("all", params)))
+        await self._remember_binding(binding, result.stats.persona_id, params["platform"])
+        return result
 
     async def aggregate_or_stats_for(
         self, user: UserKey | None, player: Player | None = None
     ) -> BF1Aggregate | BF1Stats:
-        params = await self._player_params(user, player)
+        params, binding = await self._player_params(user, player)
         all_key = _player_lookup("all", params)
         try:
-            return cast(BF1Aggregate, await self._query(all_key))
+            result = cast(BF1Aggregate, await self._query(all_key))
         except GameToolsError as exc:
             recoverable = (Failure.INVALID_DATA, Failure.TIMEOUT, Failure.API_UNAVAILABLE)
             if self._closed or self.client.rate_limited or exc.reason not in recoverable:
                 raise
             stats_key = _player_lookup("stats", params)
             if exc.reason is Failure.INVALID_DATA:
-                return cast(BF1Stats, await self._query(stats_key))
-            cached = self._cached(stats_key)
-            if cached is None:
-                raise
-            self._cache.move_to_end(stats_key)
-            return cast(BF1Stats, cached.result)
+                stats = cast(BF1Stats, await self._query(stats_key))
+            else:
+                cached = self._cached(stats_key)
+                if cached is None:
+                    raise
+                self._cache.move_to_end(stats_key)
+                stats = cast(BF1Stats, cached.result)
+            await self._remember_binding(binding, stats.persona_id, params["platform"])
+            return stats
+        await self._remember_binding(binding, result.stats.persona_id, params["platform"])
+        return result
 
-    async def _player_params(self, user: UserKey | None, player: Player | None) -> dict[str, str]:
+    async def _player_params(
+        self, user: UserKey | None, player: Player | None
+    ) -> tuple[dict[str, str], tuple[UserKey, str] | None]:
+        platform = self.platform
+        binding = None
         if player is None:
             if user is None:
                 raise NoBinding
             if self.bindings is None:
                 raise sqlite3.OperationalError("Battlefield bindings unavailable")
-            player = await self.bindings.get(user)
-            if player is None:
+            row = await self.bindings.lookup(user, platform)
+            if row is None:
                 raise NoBinding
+            eaid, persona_id = row
+            player = persona_id if persona_id is not None else eaid
+            if persona_id is None:
+                binding = (user, eaid)
         player = parse_player(player)
+        if isinstance(player, str):
+            name_key = (platform, player.casefold())
+            if (known := self._names.get(name_key)) is not None:
+                expires, persona_id = known
+                if expires > monotonic():
+                    self._names.move_to_end(name_key)
+                    player = persona_id
+                else:
+                    del self._names[name_key]
         identifier = "playerid" if isinstance(player, int) else "name"
-        return {identifier: str(player), "platform": self.platform, "lang": self.language}
+        return {identifier: str(player), "platform": platform, "lang": self.language}, binding
+
+    async def _remember_binding(
+        self, binding: tuple[UserKey, str] | None, persona_id: int | None, platform: str
+    ) -> None:
+        if binding is not None and persona_id is not None and self.bindings is not None:
+            user, eaid = binding
+            try:
+                await self.bindings.remember(user, eaid, platform, persona_id)
+            except sqlite3.Error as exc:
+                logger.warning("[Battlefield] 无法保存已验证的绑定身份（{}）", type(exc).__name__)
 
     async def query_server(self, request: ServerRequest) -> ServerResult:
         kind, params = server_request(request, self.platform, self.language)
@@ -225,33 +262,33 @@ class BF1Service:
         kind = key.kind
         params = dict(key.params)
         endpoint = SERVER_ENDPOINTS[kind] if kind in SERVER_ENDPOINTS else ENDPOINTS[kind][0]
-        data = await self.client.get_json(f"{key.game}/{endpoint}/", params)
+        path = f"{key.game}/{endpoint}/"
         result: Result
         if kind in ("servers", "server", "status"):
+            data = await self.client.get_json(path, params)
             result = parse_server_result(kind, data, params)
             if isinstance(result, (ServerResults, ServerDetails)):
                 result = replace(result, queried_at=datetime.now(UTC))
             fetched_at = monotonic()
             ttl = self.status_ttl if kind == "status" else self.server_ttl
         else:
+            data = await self._verified_player_data(path, params)
             fetched_at = monotonic()
             ttl = self.ttl
             queried_at = datetime.now(UTC)
             platform = params["platform"]
             if kind == "all":
                 result = parse_aggregate(data, platform=platform, queried_at=queried_at)
-                identity_matches = (
-                    result.stats.persona_id == int(params["playerid"])
-                    if "playerid" in params
-                    else (result.stats.player_name or "").casefold() == params["name"].casefold()
-                )
-                if not identity_matches:
-                    logger.warning("[Battlefield] BF1 聚合响应身份与请求不一致")
-                    raise GameToolsError(Failure.INVALID_DATA)
             elif kind == "stats":
                 result = parse_stats(data, platform=platform, queried_at=queried_at)
             else:
                 result = parse_details(kind, data, platform=platform, queried_at=queried_at)
+            identity = result.stats if isinstance(result, BF1Aggregate) else result
+            if ttl > 0 and identity.persona_id is not None:
+                if name := params.pop("name", None):
+                    self._cache_name(platform, name, identity.persona_id, fetched_at + ttl)
+                params["playerid"] = str(identity.persona_id)
+                key = _player_lookup(kind, params)
         if ttl > 0:
             if isinstance(result, (BF1Stats, DetailStats)):
                 all_key = _player_lookup("all", dict(params))
@@ -263,6 +300,69 @@ class BF1Service:
                 self._cache.popitem(last=False)
         return result
 
+    def _cache_name(self, platform: str, name: str, persona_id: int, expires: float) -> None:
+        key = (platform, name.casefold())
+        self._names[key] = (expires, persona_id)
+        self._names.move_to_end(key)
+        if len(self._names) > CACHE_SIZE:
+            self._names.popitem(last=False)
+
+    @staticmethod
+    def _verify_persona(data: dict[str, object], platform: str, persona_id: int) -> None:
+        reported_platform = data.get("platform")
+        if positive_id(data.get("id")) != persona_id or (
+            reported_platform is not None
+            and (not isinstance(reported_platform, str) or reported_platform.lower() != platform)
+        ):
+            logger.warning("[Battlefield] BF1 响应 Persona ID 或平台与请求不一致")
+            raise GameToolsError(Failure.IDENTITY_MISMATCH)
+
+    async def _verified_player_data(self, path: str, params: dict[str, str]) -> dict[str, object]:
+        platform = params["platform"]
+        if "playerid" in params:
+            data = await self.client.get_json(path, params)
+            self._verify_persona(data, platform, int(params["playerid"]))
+            return data
+        name = params["name"]
+        data = None
+        try:
+            data = await self.client.get_json(path, params)
+        except GameToolsError as exc:
+            if exc.reason is not Failure.NOT_FOUND:
+                raise
+        if data is not None and (label(data.get("userName")) or "").casefold() == name.casefold():
+            if (persona_id := positive_id(data.get("id"))) is not None:
+                self._verify_persona(data, platform, persona_id)
+                return data
+        try:
+            identity = await self.client.get_json(
+                "bf1/player/", {"name": name, "platform": platform, "skip_battlelog": "true"}
+            )
+        except GameToolsError as exc:
+            if data is not None and exc.reason is Failure.NOT_FOUND:
+                raise GameToolsError(Failure.IDENTITY_MISMATCH) from None
+            raise
+        persona_id = positive_id(identity.get("id"))
+        if (
+            persona_id is None
+            or (label(identity.get("userName")) or "").casefold() != name.casefold()
+        ):
+            raise GameToolsError(Failure.IDENTITY_MISMATCH)
+        self._verify_persona(identity, platform, persona_id)
+        if data is None or positive_id(data.get("id")) != persona_id:
+            by_id = {k: v for k, v in params.items() if k != "name"}
+            data = await self.client.get_json(path, by_id | {"playerid": str(persona_id)})
+        self._verify_persona(data, platform, persona_id)
+        expected_user = positive_id(identity.get("userId"))
+        actual_user = positive_id(data.get("userId"))
+        if expected_user is not None and actual_user is not None and actual_user != expected_user:
+            raise GameToolsError(Failure.IDENTITY_MISMATCH)
+        if actual_user is None and expected_user is not None:
+            data = data | {"userId": expected_user}
+        if not asset_url(data.get("avatar")) and (avatar := asset_url(identity.get("avatar"))):
+            data = data | {"avatar": avatar}
+        return data
+
     async def aclose(self) -> None:
         self._closed = True
         tasks = list(self._in_flight.values())
@@ -270,4 +370,5 @@ class BF1Service:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self._cache.clear()
+        self._names.clear()
         await self.client.aclose()

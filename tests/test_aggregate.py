@@ -29,7 +29,7 @@ PAYLOADS = {path.stem: json.loads(path.read_bytes()) for path in FIXTURES.glob("
 PLAYER = "AuditPlayer"
 PERSONA = 9000000000001
 USER = ("OneBot V11", "10001")
-MINIMAL_STATS = {"userName": PLAYER, "kills": 0}
+MINIMAL_STATS = {"userName": PLAYER, "id": PERSONA, "kills": 0}
 STATUS = {"regions": {"ALL": {"amounts": {"soldierAmount": 0}}}}
 SAMPLE_TIME = datetime(2026, 12, 6, tzinfo=UTC)
 
@@ -294,33 +294,33 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(service.aclose)
         return service
 
-    async def test_binding_and_lookup_contract_without_cross_alias_reuse(self) -> None:
+    async def test_bound_name_and_verified_persona_share_cached_projection(self) -> None:
         service = self.service(
             battlefield_default_platform="ps4", battlefield_default_language="en-us"
         )
-        self.bindings.get.return_value = None
+        self.bindings.lookup.return_value = None
         with self.assertRaises(NoBinding):
             await service.aggregate_for(USER)
         with self.assertRaises(InvalidPersonaID):
             await service.aggregate_for(None, "#0")
         self.assertEqual(self.requests, [])
-        self.bindings.get.return_value = PLAYER
+        self.bindings.lookup.return_value = (PLAYER, None)
         name = await service.aggregate_for(USER)
         persona = await service.aggregate_for(None, f"#{PERSONA}")
-        self.assertIsNot(name, persona)
+        self.assertIs(name, persona)
+        self.bindings.remember.assert_awaited_once_with(USER, PLAYER, "ps4", PERSONA)
         common = {"platform": "ps4", "lang": "en-us", "format_values": "false"}
         self.assertEqual(
             self.requests,
             [
                 ("/bf1/all/", common | {"name": PLAYER}),
-                ("/bf1/all/", common | {"playerid": str(PERSONA)}),
             ],
         )
         self.assertEqual(persona.stats.platform, "ps4")
         self.assertEqual(persona.stats.queried_at.tzinfo, UTC)
         with self.assertRaises(GameToolsError) as caught:
             await service.aggregate_for(None, PERSONA + 5)
-        self.assertIs(caught.exception.reason, Failure.INVALID_DATA)
+        self.assertIs(caught.exception.reason, Failure.IDENTITY_MISMATCH)
         self.assertIs(await service.aggregate_for(None, PLAYER), name)
 
     async def test_cache_projection_is_opt_in_and_keeps_timestamp_and_one_entry(self) -> None:
@@ -349,7 +349,7 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests[-1][0], "/bf1/stats/")
         self.assertIs(await service.aggregate_for(None, PLAYER), aggregate)
 
-    async def test_projection_observes_ttl_platform_language_and_id_type(self) -> None:
+    async def test_projection_observes_ttl_platform_and_language_for_same_persona(self) -> None:
         service = self.service(battlefield_cache_ttl=5)
         with patch("nonebot_plugin_battlefield.bf1.monotonic", return_value=10) as clock:
             aggregate = await service.aggregate_for(None, PLAYER)
@@ -358,7 +358,7 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
                 await service.query_for(None, "weapons", PLAYER, reuse_aggregate=True),
                 aggregate.weapons.data,
             )
-            self.assertIsNot(
+            self.assertIs(
                 await service.query_for(None, "weapons", PERSONA, reuse_aggregate=True),
                 aggregate.weapons.data,
             )
@@ -383,7 +383,6 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
             [path for path, _ in self.requests],
             [
                 "/bf1/all/",
-                "/bf1/weapons/",
                 "/bf1/vehicles/",
                 "/bf1/gamemode/",
                 "/bf1/weapons/",
@@ -470,7 +469,7 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
                 started.set()
                 await release.wait()
                 return httpx.Response(200, json=PAYLOADS["all"])
-            return httpx.Response(200, json={"userName": PLAYER, "weapons": []})
+            return httpx.Response(200, json={"userName": PLAYER, "id": PERSONA, "weapons": []})
 
         service = self.service(respond)
         pending = asyncio.create_task(service.aggregate_for(None, PLAYER))
@@ -490,7 +489,8 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(200, json=MINIMAL_STATS)
             if request.url.path == "/bf1/status/":
                 return httpx.Response(200, json=STATUS)
-            return httpx.Response(200, json={"rank": 42})
+            name = request.url.params["name"]
+            return httpx.Response(200, json={"rank": 42, "userName": name, "id": 1 + int(name[4:])})
 
         service = self.service(respond)
         aggregate = await service.aggregate_for(None, PLAYER)
@@ -498,6 +498,7 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
         for index in range(CACHE_SIZE - 1):
             await service.get_stats(f"Test{index}")
         self.assertEqual(len(service._cache), CACHE_SIZE)
+        self.assertEqual(len(service._names), CACHE_SIZE)
         self.assertIs(await service.query_server(StatusQuery()), status)
         self.assertIsNot(await service.aggregate_for(None, PLAYER), aggregate)
         self.assertEqual(sum(path == "/bf1/all/" for path, _ in self.requests), 2)
@@ -544,14 +545,14 @@ class AggregateServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_aggregate_falls_back_once_and_uses_existing_stats_path(self) -> None:
         async def respond(request):
             if request.url.path == "/bf1/all/":
-                return httpx.Response(200, json={"userName": PLAYER, "weapons": []})
+                return httpx.Response(200, json={"userName": PLAYER, "id": PERSONA, "weapons": []})
             return httpx.Response(200, json=PAYLOADS["stats"])
 
         service = self.service(respond)
-        self.bindings.get.return_value = PLAYER
+        self.bindings.lookup.return_value = (PLAYER, None)
         first = await service.aggregate_or_stats_for(USER)
         self.assertIsInstance(first, BF1Stats)
-        self.assertEqual(self.bindings.get.await_count, 1)
+        self.assertEqual(self.bindings.lookup.await_count, 1)
         self.assertEqual([path for path, _ in self.requests], ["/bf1/all/", "/bf1/stats/"])
         self.assertIs(await service.aggregate_or_stats_for(None, PLAYER), first)
         self.assertEqual(len(self.requests), 3)

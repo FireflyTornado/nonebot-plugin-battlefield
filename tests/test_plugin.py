@@ -31,6 +31,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.db = BindingDatabase(self.db_path)
         self.names = []
         self.requests = []
+        identities = {}
 
         def respond(request):
             self.requests.append(request.url)
@@ -66,6 +67,14 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                     200,
                     json={"regions": {"ALL": {"amounts": {"soldierAmount": 3, "serverAmount": 1}}}},
                 )
+            if "playerid" in request.url.params:
+                persona_id = int(request.url.params["playerid"])
+                name = identities.get(persona_id, "PersonaPlayer")
+            else:
+                persona_id = next(
+                    (key for key, value in identities.items() if value == name), 1 + len(identities)
+                )
+                identities[persona_id] = name
             details = {
                 "all": {
                     "kills": 888,
@@ -86,7 +95,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                 "gamemode": {"gamemodes": [{"gamemodeName": "Operations", "wins": 3, "losses": 1}]},
                 "stats": {"rank": 75, "kills": 240},
             }
-            return httpx.Response(200, json={"userName": name, **details[kind]})
+            return httpx.Response(200, json={"userName": name, "id": persona_id, **details[kind]})
 
         self.enterContext(patch.object(plugin.module, "database", self.db))
         original_config = plugin.module.config
@@ -290,7 +299,11 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(sample, reply)
                 self.assertEqual(reply, await self.message(f"/bf1 {chinese}"))
                 self.assertEqual(self.requests[-1].path, f"/bf1/{path}/")
-                self.assertEqual(self.requests[-1].params["name"], "DemoPlayer")
+                identity_key = "name" if english == "stats" else "playerid"
+                self.assertEqual(
+                    self.requests[-1].params[identity_key],
+                    "DemoPlayer" if english == "stats" else "1",
+                )
         self.assertEqual(len(self.requests), 5)
         self.assertIn("玩家 PersonaPlayer", await self.message("/bf1 stats #794397421"))
         self.assertEqual(self.requests[-1].params["playerid"], "794397421")

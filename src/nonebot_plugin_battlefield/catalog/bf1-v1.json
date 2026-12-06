@@ -1,0 +1,382 @@
+{
+  "version": 1,
+  "sources": {
+    "specializations": "https://www.ea.com/zh-tw/games/battlefield/news/introducing-specializations-in-battlefield-1",
+    "melee": "https://www.ea.com/zh-tw/games/battlefield/amp/news/melee-combat-of-battlefield-1",
+    "assignments": "https://www.ea.com/zh-tw/games/battlefield/news/weapon-assignments-in-battlefield-1",
+    "service": "https://www.ea.com/zh-tw/games/battlefield/news/new-service-assignments-specializations-battlefield-1",
+    "shock": "https://www.ea.com/zh-tw/games/battlefield/news/bf1-shock-ops-update-2018",
+    "sinai": "https://www.ea.com/zh-tw/games/battlefield/news/battlefield-1-sinai-desert",
+    "tsar": "https://www.ea.com/zh-tw/games/battlefield/news/play-battlefield-1-in-the-name-of-the-tsar-now",
+    "operations": "https://www.ea.com/zh-tw/games/battlefield/news/battlefield-1-operations-mode",
+    "verdun": "https://www.ea.com/zh-tw/games/battlefield/news/verdun-heights-all-you-need-to-know",
+    "albion": "https://www.ea.com/zh-tw/games/battlefield/amp/news/albion-all-you-need-to-know",
+    "turning": "https://www.ea.com/zh-tw/games/battlefield/news/all-you-need-to-know-turning-tides-release",
+    "assault": "https://www.ea.com/zh-tw/games/battlefield/news/conquest-assault-mode-all-you-need-to-know",
+    "suez": "https://www.ea.com/zh-tw/games/battlefield/news/official-custom-game-line-of-sight",
+    "legacy": "Battlefield 0.4.0.dev0 display labels (search aliases only unless separately verified)",
+    "reference": "Operator reference image or community spelling (search aliases only)"
+  },
+  "entries": {
+    "weapons": {
+      "AT Rocket Gun": {
+        "source": "assignments",
+        "zh_tw": "反坦克火箭砲",
+        "zh_cn": "反坦克火箭炮"
+      },
+      "Dynamite": {
+        "source": "specializations",
+        "zh_tw": "炸藥",
+        "zh_cn": "炸药"
+      },
+      "Pickaxe": {
+        "source": "melee",
+        "zh_tw": "鶴嘴鋤",
+        "zh_cn": "鹤嘴锄"
+      },
+      "Bayonet Charge": {
+        "source": "melee",
+        "zh_tw": "刺刀衝鋒",
+        "zh_cn": "刺刀冲锋"
+      },
+      "Annihilator Storm": {
+        "source": "shock",
+        "zh_tw": "Annihilator（衝鋒）",
+        "zh_cn": "Annihilator（冲锋）"
+      },
+      "M1911 Silenced": {
+        "source": "shock",
+        "zh_tw": "M1911（消音）",
+        "zh_cn": "M1911（消音）"
+      },
+      "Anti-Tank Grenade": {
+        "source": "service",
+        "zh_tw": "反坦克手榴彈",
+        "zh_cn": "反坦克手榴弹"
+      },
+      "M1907 SL Trench": {
+        "source": "assignments",
+        "zh_tw": "M1907 半自動步槍（壕溝戰）",
+        "zh_cn": "M1907 半自动步枪（壕沟战）"
+      },
+      "Burton LMR": {
+        "source": "shock",
+        "zh_tw": "Burton LMR",
+        "zh_cn": "Burton LMR"
+      },
+      "Burton LMR Trench": {
+        "source": "reference",
+        "aliases": [
+          "波頓 LMR（戰壕）",
+          "波顿 LMR（战壕）"
+        ]
+      },
+      "Burton LMR Optical": {
+        "source": "reference",
+        "aliases": [
+          "波頓 LMR（瞄準鏡）",
+          "波顿 LMR（瞄准镜）"
+        ]
+      },
+      "M1909 Benét–Mercié Telescopic": {
+        "source": "legacy",
+        "aliases": [
+          "M1909 贝内特·梅西耶机枪（望远瞄具）",
+          "M1909 貝內特·梅西耶機槍（望遠瞄具）"
+        ]
+      },
+      "Automatico M1918 Trench": {
+        "source": "legacy",
+        "aliases": [
+          "M1918 自动冲锋枪（壕沟战）"
+        ]
+      },
+      "Model 10-A Hunter": {
+        "source": "legacy",
+        "aliases": [
+          "Model 10-A（猎人）"
+        ]
+      },
+      "M1917 MG Telescopic": {
+        "source": "legacy",
+        "aliases": [
+          "M1917 机枪（望远瞄具）"
+        ]
+      },
+      "Howell Automatic Factory": {
+        "source": "legacy",
+        "aliases": [
+          "Howell 自动步枪（原厂）"
+        ]
+      },
+      "Howell Automatic Sniper": {
+        "source": "legacy",
+        "aliases": [
+          "Howell 自动步枪（狙击手）"
+        ]
+      },
+      "Mortar — HE": {
+        "source": "legacy",
+        "aliases": [
+          "迫击炮（高爆）"
+        ]
+      },
+      "Mortar — AIR": {
+        "source": "legacy",
+        "aliases": [
+          "迫击炮（空爆）"
+        ]
+      },
+      "Mondragón Storm": {
+        "source": "legacy",
+        "aliases": [
+          "Mondragón（冲锋）"
+        ]
+      }
+    },
+    "vehicles": {
+      "Mark v landship": {
+        "source": "shock",
+        "zh_tw": "Mark V 巡航坦克",
+        "zh_cn": "Mark V 巡航坦克",
+        "aliases": [
+          "马克 V 陆行舰"
+        ]
+      },
+      "Putilov garford": {
+        "source": "tsar",
+        "zh_tw": "樸帝洛夫·加福德重裝甲車",
+        "zh_cn": "朴帝洛夫·加福德重装甲车"
+      },
+      "Qf 1 aa": {
+        "source": "service",
+        "zh_tw": "QF 1 防空砲",
+        "zh_cn": "QF 1 防空炮"
+      },
+      "Armored train": {
+        "source": "sinai",
+        "zh_tw": "裝甲列車",
+        "zh_cn": "装甲列车"
+      },
+      "St chamond": {
+        "source": "legacy",
+        "aliases": [
+          "圣沙蒙",
+          "聖沙蒙"
+        ]
+      },
+      "Horse": {
+        "source": "legacy",
+        "aliases": [
+          "马匹"
+        ]
+      },
+      "Fk 96 field gun": {
+        "source": "legacy",
+        "aliases": [
+          "FK 96 野战炮"
+        ]
+      },
+      "Airship l30": {
+        "source": "legacy",
+        "aliases": [
+          "L30 飞艇"
+        ]
+      },
+      "Artillery truck": {
+        "source": "legacy",
+        "aliases": [
+          "火炮装甲车"
+        ]
+      },
+      "Bristol f2.b attack plane": {
+        "source": "legacy",
+        "aliases": [
+          "布里斯托 F.2B 攻击机"
+        ]
+      },
+      "Fortress gun": {
+        "source": "legacy",
+        "aliases": [
+          "要塞炮"
+        ]
+      },
+      "A7v heavy tank": {
+        "source": "legacy",
+        "aliases": [
+          "A7V 重型坦克"
+        ]
+      }
+    },
+    "classes": {
+      "Assault": {
+        "source": "specializations",
+        "zh_tw": "突擊兵",
+        "zh_cn": "突击兵"
+      },
+      "Medic": {
+        "source": "specializations",
+        "zh_tw": "醫護兵",
+        "zh_cn": "医护兵"
+      },
+      "Support": {
+        "source": "specializations",
+        "zh_tw": "支援兵",
+        "zh_cn": "支援兵"
+      },
+      "Scout": {
+        "source": "specializations",
+        "zh_tw": "偵察兵",
+        "zh_cn": "侦察兵"
+      },
+      "Pilot": {
+        "source": "sinai",
+        "zh_tw": "飛行員",
+        "zh_cn": "飞行员"
+      },
+      "Tanker": {
+        "source": "service",
+        "zh_tw": "坦克兵",
+        "zh_cn": "坦克兵"
+      },
+      "Cavalry": {
+        "source": "sinai",
+        "zh_tw": "騎兵",
+        "zh_cn": "骑兵"
+      }
+    },
+    "modes": {
+      "Operations": {
+        "source": "operations",
+        "zh_tw": "行動",
+        "zh_cn": "行动"
+      },
+      "Shock operations": {
+        "source": "shock",
+        "zh_tw": "閃擊行動",
+        "zh_cn": "闪击行动",
+        "aliases": [
+          "突击行动"
+        ]
+      },
+      "Conquest": {
+        "source": "sinai",
+        "zh_tw": "征服",
+        "zh_cn": "征服"
+      },
+      "Conquest Assault": {
+        "source": "assault",
+        "zh_tw": "突擊征服",
+        "zh_cn": "突击征服"
+      },
+      "Rush": {
+        "source": "verdun",
+        "zh_tw": "突襲",
+        "zh_cn": "突袭"
+      },
+      "War pigeons": {
+        "source": "legacy",
+        "aliases": [
+          "战争信鸽"
+        ]
+      },
+      "Domination": {
+        "source": "legacy",
+        "aliases": [
+          "抢攻"
+        ]
+      },
+      "Team deathmatch": {
+        "source": "legacy",
+        "aliases": [
+          "团队死斗"
+        ]
+      },
+      "Frontlines": {
+        "source": "legacy",
+        "aliases": [
+          "前线"
+        ]
+      }
+    },
+    "maps": {
+      "Sinai Desert": {
+        "source": "sinai",
+        "zh_tw": "西奈沙漠",
+        "zh_cn": "西奈沙漠"
+      },
+      "Verdun Heights": {
+        "source": "verdun",
+        "zh_tw": "凡爾登高地",
+        "zh_cn": "凡尔登高地"
+      },
+      "Albion": {
+        "source": "albion",
+        "zh_tw": "阿爾比恩",
+        "zh_cn": "阿尔比恩"
+      },
+      "Achi Baba": {
+        "source": "turning",
+        "zh_tw": "阿奇巴巴",
+        "zh_cn": "阿奇巴巴"
+      },
+      "Suez": {
+        "source": "suez",
+        "zh_tw": "蘇伊士運河",
+        "zh_cn": "苏伊士运河"
+      },
+      "Łupków Pass": {
+        "source": "shock",
+        "zh_tw": "武普庫夫山口",
+        "zh_cn": "武普库夫山口"
+      },
+      "Prise de Tahure": {
+        "source": "shock",
+        "zh_tw": "攻佔托爾",
+        "zh_cn": "攻占托尔"
+      },
+      "Giant's Shadow": {
+        "source": "shock",
+        "zh_tw": "龐然闇影",
+        "zh_cn": "庞然暗影"
+      },
+      "Cape Helles": {
+        "source": "assault",
+        "zh_tw": "海麗絲岬",
+        "zh_cn": "海丽丝岬"
+      },
+      "Volga River": {
+        "source": "tsar",
+        "zh_tw": "窩瓦河",
+        "zh_cn": "窝瓦河"
+      }
+    },
+    "categories": {
+      "Smg": {
+        "source": "specializations",
+        "zh_tw": "衝鋒槍",
+        "zh_cn": "冲锋枪"
+      },
+      "Gadget": {
+        "source": "specializations",
+        "zh_tw": "配備",
+        "zh_cn": "配备"
+      },
+      "Melee": {
+        "source": "melee",
+        "zh_tw": "近戰",
+        "zh_cn": "近战"
+      },
+      "Grenade": {
+        "source": "service",
+        "zh_tw": "手榴彈",
+        "zh_cn": "手榴弹"
+      },
+      "Stationary weapon": {
+        "source": "tsar",
+        "zh_tw": "固定武器",
+        "zh_cn": "固定武器"
+      }
+    }
+  }
+}

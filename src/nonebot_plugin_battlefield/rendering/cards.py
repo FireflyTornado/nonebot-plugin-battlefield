@@ -7,6 +7,7 @@ from datetime import datetime
 from PIL import Image, ImageDraw, ImageOps
 
 from ..bf1_details import ClassStats, WeaponStats
+from ..names import display_name
 from ..server_formatting import (
     MAX_VISIBLE_ROTATION,
     MAX_VISIBLE_SETTINGS,
@@ -29,74 +30,6 @@ from .models import (
     equipment_image,
     map_key,
 )
-
-CLASS_NAMES = {
-    "Assault": "突击兵",
-    "Medic": "医护兵",
-    "Support": "支援兵",
-    "Scout": "侦察兵",
-    "Pilot": "飞行员",
-    "Tanker": "坦克兵",
-    "Cavalry": "骑兵",
-}
-MODE_NAMES = {
-    "Operations": "行动",
-    "Shock operations": "突击行动",
-    "Conquest": "征服",
-    "War pigeons": "战争信鸽",
-    "Domination": "抢攻",
-    "Team deathmatch": "团队死斗",
-    "Rush": "突袭",
-    "Frontlines": "前线",
-}
-WEAPON_NAMES = {
-    "Automatico M1918 Trench": "M1918 自动冲锋枪（壕沟战）",
-    "Model 10-A Hunter": "Model 10-A（猎人）",
-    "M1909 Benét–Mercié Telescopic": "M1909 贝内特·梅西耶机枪（望远瞄具）",
-    "M1917 MG Telescopic": "M1917 机枪（望远瞄具）",
-    "AT Rocket Gun": "反坦克火箭炮",
-}
-VEHICLE_NAMES = {
-    "St chamond": "圣沙蒙",
-    "Mark v landship": "马克 V 陆行舰",
-    "Horse": "马匹",
-    "Fk 96 field gun": "FK 96 野战炮",
-    "Airship l30": "L30 飞艇",
-}
-CATEGORIES = {
-    "Smg": "冲锋枪",
-    "Shotgun": "霰弹枪",
-    "Lmg": "轻机枪",
-    "Gadget": "配备",
-    "Rifle": "步枪",
-    "Self-loading rifle": "自动装填步枪",
-    "Sidearm": "副武器",
-    "Melee": "近战",
-    "Grenade": "手榴弹",
-    "Field kit": "精英兵装备",
-    "Tanker/pilot": "坦克兵／飞行员装备",
-    "Standard issue rifles": "制式步枪",
-    "Assault tank": "突击坦克",
-    "Landship": "陆行舰",
-    "Horse": "马匹",
-    "Stationary weapon": "固定武器",
-    "Airship": "飞艇",
-}
-WEAPON_LABELS = WEAPON_NAMES | {
-    "Howell Automatic Factory": "Howell 自动步枪（原厂）",
-    "Howell Automatic Sniper": "Howell 自动步枪（狙击手）",
-    "Mortar — HE": "迫击炮（高爆）",
-    "Mortar — AIR": "迫击炮（空爆）",
-    "Dynamite": "炸药",
-    "Mondragón Storm": "Mondragón（冲锋）",
-}
-VEHICLE_LABELS = VEHICLE_NAMES | {
-    "Artillery truck": "火炮装甲车",
-    "Armored train": "装甲列车",
-    "Bristol f2.b attack plane": "布里斯托 F.2B 攻击机",
-    "Fortress gun": "要塞炮",
-    "A7v heavy tank": "A7V 重型坦克",
-}
 
 
 def value(number, *, places=0, suffix=""):
@@ -276,8 +209,13 @@ class Cards:
             radius=16,
         )
 
-    def metrics(self, items, width, columns=2, *, large=False):
-        items = [(label, reading) for label, reading in items if reading is not None]
+    def metrics(self, items, width, columns=2, *, large=False, equipment=False):
+        if equipment:
+            items = [(label, reading if reading is not None else "—") for label, reading in items]
+        else:
+            items = [(label, reading) for label, reading in items if reading is not None]
+        label_size = 28 if equipment else 22 if large else 19
+        value_size = 39 if equipment else 44 if large else 29
         if not items:
             return Box(width)
         gap = 12
@@ -290,8 +228,10 @@ class Cards:
                     Box(
                         w,
                         (
-                            self.text(label, w, 22 if large else 19, color=self.theme.gold),
-                            self.fitted(reading, w, 44 if large else 29),
+                            self.fitted(
+                                label, w, label_size, bold=equipment, color=self.theme.gold
+                            ),
+                            self.fitted(reading, w, value_size),
                         ),
                         gap=1,
                     )
@@ -313,7 +253,7 @@ class Cards:
                     ("胜率", value(stats.win_percent, places=2, suffix="%")),
                     ("命中率", value(stats.accuracy_percent, places=2, suffix="%")),
                     ("爆头率", value(stats.headshot_percent, places=2, suffix="%")),
-                    ("最佳兵种", CLASS_NAMES.get(stats.best_class, stats.best_class)),
+                    ("最佳兵种", display_name("classes", stats.best_class)),
                     ("技巧值", value(stats.skill, places=2)),
                 ),
                 inner,
@@ -354,100 +294,106 @@ class Cards:
             width, (message,), padding=((height - message.height) // 2, 0, 0, 0), min_height=height
         )
 
-    def equipment_metrics(self, entry, brief=False, details=False):
-        items = [("KPM", value(entry.kpm, places=2))]
+    def equipment_metrics(self, entry, brief=False):
+        kpm = ("KPM", value(entry.kpm, places=2))
+        duration = ("使用时长", runtime(entry.seconds_played))
         if isinstance(entry, WeaponStats):
-            items.append(("命中率", value(entry.accuracy_percent, places=2, suffix="%")))
-            if not brief:
-                items.extend(
-                    (
-                        ("爆头率", value(entry.headshot_percent, places=2, suffix="%")),
-                        ("每击杀命中", value(entry.hits_per_kill, places=2)),
-                    )
-                )
-            if details:
-                items.extend(
-                    (
-                        ("击发", value(entry.shots_fired)),
-                        ("命中", value(entry.shots_hit)),
-                        ("爆头击杀", value(entry.headshot_kills)),
-                    )
-                )
-        else:
-            items.append(("摧毁载具", value(entry.destroyed)))
-        items.append(("使用时长", runtime(entry.seconds_played)))
-        return items
+            accuracy = ("命中率", value(entry.accuracy_percent, places=2, suffix="%"))
+            if brief:
+                return (kpm, accuracy, duration)
+            return (
+                ("击杀", value(entry.kills)),
+                kpm,
+                accuracy,
+                ("爆头率", value(entry.headshot_percent, places=2, suffix="%")),
+                ("每击杀命中", value(entry.hits_per_kill, places=2)),
+                duration,
+            )
+        destroyed = ("摧毁载具", value(entry.destroyed))
+        return (
+            (kpm, destroyed, duration)
+            if brief
+            else (
+                ("击杀", value(entry.kills)),
+                kpm,
+                destroyed,
+                duration,
+            )
+        )
 
     def equipment_tile(self, entry, kind, width, *, brief=False, detail=False):
-        inner = width - 30
-        labels = WEAPON_LABELS if kind == "weapons" else VEHICLE_LABELS
-        display = labels.get(entry.name, entry.name)
-        artwork_width = min(inner, 600 if detail else (445 if width > 400 else inner))
-        artwork_height = 252 if detail else (93 if brief else 116)
+        inner = width - 28
+        display = display_name(kind, entry.name)
+        artwork_width = min(inner, 520 if detail else 416)
+        artwork_height = 155 if detail else 75 if width < 400 else 88
         artwork = self.equipment_art(entry, artwork_width, artwork_height)
         art_panel = Box(
             inner,
             (artwork,),
-            padding=(3, 0, 3, (inner - artwork_width) // 2),
+            padding=(1, 0, 1, (inner - artwork_width) // 2),
             color=self.theme.inset,
             radius=10,
         )
-        font_size = 36 if detail else (25 if brief else 27)
-        name = self.text(display, inner, font_size, bold=True, lines=2)
-        title = Box(
-            inner,
-            (name,),
-            min_height=name.line_height * 2 if not brief and not detail else name.height,
-        )
-        top = [title]
-        if detail:
-            caption = "  ·  ".join(
-                dict.fromkeys(
-                    part
-                    for part in (entry.name, CATEGORIES.get(entry.category, entry.category))
-                    if part and part != display
+        font_size = 39 if detail else 25 if brief else 34
+        if width < 410 and not brief:
+            font_size = 29
+        stars = f"★ {entry.kills // 100:,}" if entry.kills is not None else None
+        star_size = 25 if brief else 28
+        star_width = max(54, math.ceil(self.fonts.get(star_size, True).getlength(stars or "")) + 6)
+        if stars and star_width <= inner // 3:
+            title = Box(
+                inner,
+                (
+                    self.text(display, inner - star_width - 10, font_size, bold=True, lines=3),
+                    self.fitted(stars, star_width, star_size, color=self.theme.gold, align="right"),
+                ),
+                axis="row",
+                gap=10,
+                align_start=True,
+            )
+        else:
+            title = self.text(display, inner, font_size, bold=True, lines=3)
+            if stars:
+                title = Box(
+                    inner,
+                    (title, self.fitted(stars, inner, star_size, color=self.theme.gold)),
                 )
+        top = [art_panel, title]
+        if brief and entry.kills is not None:
+            top.append(self.fitted(f"击杀 {entry.kills:,}", inner, 27))
+        if detail:
+            category = display_name("categories", entry.category)
+            caption = " · ".join(
+                dict.fromkeys(part for part in (entry.name, category) if part and part != display)
             )
             if caption:
-                top.append(self.text(caption, inner, 22, color=self.theme.muted, lines=2))
-            if entry.kills is not None:
-                top.append(self.text("★ 每 100 击杀计 1 星", inner, 20, color=self.theme.gold))
-        if entry.kills is not None:
-            kills = f"击杀 {entry.kills:,}"
-            stars = f"★ {entry.kills // 100:,}"
-            if max(len(kills), len(stars)) > 14:
-                top.extend(
-                    (
-                        self.fitted(kills, inner, 28),
-                        self.fitted(stars, inner, 24, color=self.theme.gold),
-                    )
-                )
-            else:
-                kill_width = (inner - 12) * 53 // 100
-                stars_width = inner - kill_width - 12
-                top.append(
-                    Box(
-                        inner,
-                        (
-                            self.fitted(kills, kill_width, 30),
-                            self.fitted(
-                                stars, stars_width, 28, color=self.theme.gold, align="right"
-                            ),
-                        ),
-                        axis="row",
-                        gap=12,
-                    )
-                )
+                top.append(self.text(caption, inner, 24, color=self.theme.muted, lines=2))
+            if stars:
+                top.append(self.text("★ 每 100 击杀计 1 星", inner, 23, color=self.theme.gold))
         metrics = self.metrics(
-            self.equipment_metrics(entry, brief, detail),
+            self.equipment_metrics(entry, brief),
             inner,
-            columns=3 if width > 400 or brief else 2,
+            columns=3 if brief else 2,
+            equipment=not brief,
         )
+        rows = [*top, self.line(inner), metrics]
+        if detail and isinstance(entry, WeaponStats):
+            extra = self.metrics(
+                (
+                    ("击发", value(entry.shots_fired)),
+                    ("命中", value(entry.shots_hit)),
+                    ("爆头击杀", value(entry.headshot_kills)),
+                ),
+                inner,
+                columns=3,
+            )
+            if extra.children:
+                rows.extend((self.line(inner), extra))
         return Box(
             width,
-            (art_panel, *top, self.line(inner), metrics),
-            padding=(12, 15, 15, 15),
-            gap=6,
+            tuple(rows),
+            padding=(10, 14, 10, 14),
+            gap=5,
             color=self.theme.surface,
             radius=14,
         )
@@ -516,13 +462,14 @@ class Cards:
             if any(row.kills is not None for row in body.entries)
             else ""
         )
+        title = "载具条目" if body.kind == "vehicles" else "击杀排行"
         return (
-            self.caption(f"击杀排行   /   {len(tiles)} 项{estimate}{hint}", self.inner),
+            self.caption(f"{title}   /   {len(tiles)} 项{estimate}{hint}", self.inner),
             Box(self.inner, tuple(rows), gap=gap),
         )
 
     def class_label(self, name: str, entry: ClassStats | None, width: int, size: int = 27) -> Node:
-        label = CLASS_NAMES[name]
+        label = display_name("classes", name)
         if entry is not None and entry.image_url in self.images:
             return Box(
                 width,
@@ -676,7 +623,7 @@ class Cards:
         w = self.inner
         rows = []
         for entry in body.entries:
-            translated = MODE_NAMES.get(entry.name, entry.name)
+            translated = display_name("modes", entry.name)
             title = [self.text(translated, 220, 26, bold=True, lines=2)]
             if translated != entry.name:
                 title.append(self.text(entry.name, 220, 19, color=self.theme.muted, lines=2))
@@ -767,7 +714,11 @@ class Cards:
                             widths[3],
                             (
                                 self.text(
-                                    server.map_name or "—", widths[3], 24, bold=True, lines=2
+                                    display_name("maps", server.map_name) or "—",
+                                    widths[3],
+                                    24,
+                                    bold=True,
+                                    lines=2,
                                 ),
                                 self.text(tag, widths[3], 21, color=self.theme.muted, lines=2),
                             ),
@@ -814,7 +765,10 @@ class Cards:
             gap=4,
         )
         if view == "rotation":
-            rows = tuple((row.map_name, row.mode or "—") for row in (result.rotation or ()))
+            rows = tuple(
+                (display_name("maps", row.map_name), display_name("modes", row.mode) or "—")
+                for row in (result.rotation or ())
+            )
             content = self.key_value_list(
                 rows,
                 MAX_VISIBLE_ROTATION,
@@ -841,7 +795,7 @@ class Cards:
                         self.image(map_key(server), 280, 154, radius=12),
                         self.metrics(
                             (
-                                ("地图", server.map_name),
+                                ("地图", display_name("maps", server.map_name)),
                                 ("模式", server.mode),
                                 (
                                     "地区",

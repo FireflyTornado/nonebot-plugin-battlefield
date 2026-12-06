@@ -307,7 +307,11 @@ class ServerResourceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ttls_and_shared_cache_capacity(self) -> None:
         def respond(request):
-            fixtures = {"stats": {"rank": 1}, "servers": {"servers": []}, "status": STATUS}
+            fixtures = {
+                "stats": {"rank": 1, "userName": "DemoPlayer", "id": 1},
+                "servers": {"servers": []},
+                "status": STATUS,
+            }
             return httpx.Response(200, json=fixtures[request.url.path.split("/")[-2]])
 
         service = self.service(respond)

@@ -13,11 +13,13 @@ from .bf1_values import (
     percent,
     percent_ratio,
     played_seconds,
+    positive_id,
     quotient,
     stat_count,
     win_ratio,
 )
 from .gametools import Failure, GameToolsError
+from .names import matches_name
 
 DetailKind = Literal["weapons", "vehicles", "classes", "modes"]
 MAX_DETAIL_ROWS = 512
@@ -43,6 +45,7 @@ class WeaponStats:
     hits_per_kill: float | None = None
     reported_accuracy_percent: float | None = field(default=None, compare=False, repr=False)
     reported_headshot_percent: float | None = field(default=None, compare=False, repr=False)
+    source_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +57,7 @@ class VehicleStats:
     seconds_played: int | None
     kpm: float | None
     image_url: str | None = None
+    source_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +95,9 @@ class DetailStats:
     platform: str | None = None
     queried_at: datetime | None = field(default=None, compare=False)
     skipped_rows: int = 0
+    persona_id: int | None = None
+    user_id: int | None = None
+    avatar_url: str | None = None
     source: ClassVar[str] = "GameTools"
 
 
@@ -105,6 +112,12 @@ def _hits_per_kill(value: object, hits: int | None, kills: int | None) -> float 
         logger.debug("[Battlefield] BF1 武器每击杀命中数与命中及击杀计数不一致")
         return None
     return reported
+
+
+def _source_id(row: dict[str, object]) -> str | None:
+    raw = row.get("id")
+    number = positive_id(raw)
+    return label(row.get("guid"), 100) or (str(number) if number else label(raw, 100))
 
 
 def _weapon(row: dict[str, object]) -> WeaponStats | None:
@@ -153,6 +166,7 @@ def _weapon(row: dict[str, object]) -> WeaponStats | None:
         hits_per_kill=hits_per_kill,
         reported_accuracy_percent=accuracy if shots_fired == 0 else None,
         reported_headshot_percent=headshot_percent if kills == 0 else None,
+        source_id=_source_id(row),
     )
 
 
@@ -172,6 +186,7 @@ def _vehicle(row: dict[str, object]) -> VehicleStats | None:
         seconds,
         kpm,
         image_url=asset_url(row.get("image")),
+        source_id=_source_id(row),
     )
 
 
@@ -253,14 +268,26 @@ def parse_details(
             for entry in entries
         )
     return DetailStats(
-        kind, label(data.get("userName")), entries, platform, queried_at, skipped_rows
+        kind,
+        label(data.get("userName")),
+        entries,
+        platform,
+        queried_at,
+        skipped_rows,
+        persona_id=positive_id(data.get("id")),
+        user_id=positive_id(data.get("userId")),
+        avatar_url=asset_url(data.get("avatar")),
     )
 
 
 def equipment_matches(entries: tuple[DetailEntry, ...], name: str) -> tuple[DetailEntry, ...]:
-    normalized = " ".join(name.casefold().split())
     return tuple(
-        entry for entry in entries if " ".join(entry.name.casefold().split()) == normalized
+        entry
+        for entry in entries
+        if isinstance(entry, (WeaponStats, VehicleStats))
+        and matches_name(
+            "weapons" if isinstance(entry, WeaponStats) else "vehicles", entry.name, name
+        )
     )
 
 

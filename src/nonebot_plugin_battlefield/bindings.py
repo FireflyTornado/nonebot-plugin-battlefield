@@ -25,5 +25,11 @@ class BindingService:
     async def get(self, user: UserKey) -> str | None:
         return await self.database.get(user)
 
+    async def lookup(self, user: UserKey, platform: str) -> tuple[str, int | None] | None:
+        return await self.database.lookup(user, platform)
+
+    async def remember(self, user: UserKey, eaid: str, platform: str, persona_id: int) -> None:
+        await self.database.remember(user, eaid, platform, persona_id)
+
     async def unbind(self, user: UserKey) -> bool:
         return await self.database.unbind(user)

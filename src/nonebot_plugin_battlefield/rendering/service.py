@@ -61,7 +61,7 @@ class ImageService:
 
     async def _run(self, card: Card) -> bytes:
         async with self._workers:
-            images = await self.assets.resolve(card.media())
+            images = await self.assets.resolve(card.media(), missing=card.missing_media())
             future = asyncio.wrap_future(self._executor.submit(self.render, card, images))
             try:
                 return await asyncio.shield(future)

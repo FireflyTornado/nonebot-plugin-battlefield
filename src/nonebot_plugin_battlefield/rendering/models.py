@@ -45,7 +45,7 @@ class Identity:
                 stats.seconds_played,
                 stats.avatar_url,
             )
-        return cls(stats.player_name, stats.platform, stats.queried_at)
+        return cls(stats.player_name, stats.platform, stats.queried_at, avatar_url=stats.avatar_url)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +113,22 @@ class Card:
         elif isinstance(body, ServerCard) and body.request.view is None:
             keys.append(map_key(body.result.server))
         return tuple(dict.fromkeys(key for key in keys if key))
+
+    def missing_media(self) -> tuple[str, ...]:
+        missing = []
+        if self.identity is not None and not self.identity.avatar_url:
+            missing.append("avatar")
+        body = self.body
+        if isinstance(body, Career):
+            listings = (body.weapons, body.vehicles)
+        else:
+            listings = (body,) if isinstance(body, EquipmentList) else ()
+        for listing in listings:
+            if listing is not None and any(not entry.image_url for entry in listing.entries):
+                missing.append(listing.kind)
+        if isinstance(body, ClassList) and any(not entry.image_url for entry in body.entries):
+            missing.append("classes")
+        return tuple(missing)
 
 
 def map_key(server: ServerSummary) -> str | None:

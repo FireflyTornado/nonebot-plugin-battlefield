@@ -1,6 +1,6 @@
 # nonebot-plugin-battlefield
 
-为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。本分支的 `0.4.0.dev0` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
+为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0.dev1` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
 
 ## 指令
 
@@ -34,7 +34,7 @@
 
 `stats`、`weapons`、`vehicles`、`classes`、`modes`、`servers` 和 `server` 可加 `--text`，例如 `/bf1 server 11545730430276 --rotation --text`。
 
-武器和载具可使用 `--name "完整装备名称"` 或数量和网格选项，放在可选的玩家参数后。带空格的名称用英文单引号或双引号括住。匹配忽略大小写和连续空白差异。多条同名记录会提示重名并列出最多三条候选。以 `--` 开头的 EAID 可用单独的 `--` 标记，例如 `/bf1 weapons -- --Example`。
+武器和载具可使用 `--name "完整装备名称"` 或数量和网格选项，放在可选的玩家参数后。带空格的名称用英文单引号或双引号括住。名称可用上游英文、词表收录的简体或繁体写法。匹配忽略大小写和连续空白差异。多条匹配记录会列出最多三条候选。以 `--` 开头的 EAID 可用单独的 `--` 标记，例如 `/bf1 weapons -- --Example`。
 
 - 图片模式接受 `--rows 1–10`、`--cols 1–3`、`--limit 1–20`。仅指定 `--limit` 时保持两列并自动计算行数。显式指定行或列时，另一个维度沿用默认值，显示数量受网格容量、`--limit` 和 20 项总上限约束。
 - `--name` 查询独立单件详情，与 `--limit`、`--rows`、`--cols` 互斥。文字列表仅接受 `--limit 1–10`，默认 5 项。图片降级到文字时保留单件选择和显式数量意图，文字最多展示 10 件。
@@ -42,7 +42,7 @@
 
 装备击杀数相同的条目并列，保持上游顺序，下一名次按实际占用的条数计算。截取上限时，并列条目也计入条数。缺少击杀数的有效条目排在零击杀条目之后，且无名次。兵种和模式按上游顺序各最多列 12 项。详细战绩消息最多 1,800 字符，受长度限制时会提示展示条数。
 
-EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTools 判断玩家是否存在。每个「适配器名称 + 发送者用户 ID」可保存一个 EAID，同一个 QQ 用户可跨群聊和私聊使用绑定，不同用户也可以绑定同一个 EAID。匿名群消息可以直接指定玩家查询。EAID 接受 4–16 位英文字母、数字、下划线或连字符，至少含一个字母或数字，大小写按原样保存和查询。[EA 帮助](https://help.ea.com/en/articles/ea-account/how-to-create-ea-id/)
+EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTools 核实身份。历史 EAID 会保留。已核实的绑定优先按该平台的 Persona ID 查询。每个「适配器名称 + 发送者用户 ID」可保存一个 EAID，同一个 QQ 用户可跨群聊和私聊使用绑定，不同用户也可以绑定同一个 EAID。匿名群消息可以直接指定玩家查询。EAID 接受 4–16 位英文字母、数字、下划线或连字符，至少含一个字母或数字，大小写按原样保存和查询。 [EA 帮助](https://help.ea.com/en/articles/ea-account/how-to-create-ea-id/)
 
 ### 服务器搜索、详情和在线状态
 
@@ -76,7 +76,7 @@ EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTool
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev0-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev1-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -112,6 +112,7 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_IMAGE_CACHE_DIR` / `BATTLEFIELD_IMAGE_CACHE_MIB` | `data/battlefield/image-cache` / `128` | 远程素材缓存目录及 MiB 上限。设为 0 时停用远程磁盘缓存。各运行实例应使用独立的可写缓存目录。 |
 | `BATTLEFIELD_REMOTE_IMAGES` | `false` | 对已核对使用条件的上游素材启用下载。允许域名见下方。 |
 | `BATTLEFIELD_ASSET_WORKERS` / `BATTLEFIELD_ASSET_TIMEOUT` | `4` / `3` | 素材并发上限和每项网络请求的总秒数，范围 1–8 / 大于 0 至 15。 |
+| `BATTLEFIELD_NAME_CATALOG_PATH` | 可选 | 运营者核对来源及使用条件后的本地第 1 版译名 JSON。 |
 | `BATTLEFIELD_IMAGE_ASSETS_DIR` | 未设置 | 运营者有权使用的本地图像目录。 |
 | `BATTLEFIELD_IMAGE_FONT_PATH` | Wheel 随附 Noto Sans SC | 可指定本地 TTF/OTF。相对路径基准同数据库路径。 |
 
@@ -166,7 +167,7 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 ```sh
 python -m pip check
 python -c "import sys, PIL; print(sys.version, PIL.__version__)"
-python -m pip install --no-deps --upgrade /path/to/nonebot_plugin_battlefield-0.4.0.dev0-py3-none-any.whl
+python -m pip install --no-deps --upgrade /path/to/nonebot_plugin_battlefield-0.4.0.dev1-py3-none-any.whl
 python -m pip check
 ```
 
@@ -174,7 +175,7 @@ python -m pip check
 2. 在真机 QQ 中检查综合三列、武器 2×5、20 项边界、载具、兵种竖柱、模式、服务器表格及详情三种视图。确认 OneBot 接受内存 Base64 PNG，检查 QQ 压缩后的长卡可读性。
 3. 在测试环境跑离线基准并记录 RSS、队列占用、P95 和文字降级。设置测试素材目录以后再验海报及授权装备，模拟断网、缺图、无效字体及重启。
 4. 实机通过后安排生产窗口。核对宿主的 systemd 单元、实际解释器和工作目录，先用 SQLite `.backup` 备份绑定库。保持现有 `EXTERNAL_PLUGINS`、数据库路径和依赖锁，使用实际 Bot 虚拟环境安装经确认的 Wheel，通过 `pip check` 后重启并查看日志。
-5. 若图片不适合当前宿主，先设置 `BATTLEFIELD_OUTPUT_MODE=text` 并重启。若需回退整个插件，在同一解释器用 `pip install --no-deps --force-reinstall` 安装旧的 0.3.0 Wheel，依赖检查通过后重启。现有 v1 绑定数据库可继续使用。
+5. 若图片不适合当前宿主，设置 `BATTLEFIELD_OUTPUT_MODE=text` 并重启。若需回退到仅支持 v1 绑定库的旧 Wheel，先停止 Bot 并备份当前数据库，再恢复已校验的 v1 备份，安装旧 Wheel 并运行依赖检查。恢复较早的备份会丢失此后发生的绑定变更。
 
 当前产物是本地测试包。Ubuntu 实机、真实 QQ 交付与生产升级仍待审批和验收。
 
@@ -192,4 +193,4 @@ python -m unittest discover -v
 python -m build
 ```
 
-`python -m build --wheel` 在 `dist/` 生成阶段测试 Wheel。构建只需要正式源码、打包配置及随附的五个资源文件。回归测试和脱敏 fixture 在源码仓库运行。
+`python -m build --wheel` 在 `dist/` 生成阶段测试 Wheel。构建包含正式源码、内置译名索引及五个随附资源。回归测试和脱敏 fixture 在源码仓库运行。

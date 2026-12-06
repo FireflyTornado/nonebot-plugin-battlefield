@@ -36,6 +36,7 @@ from .formatting import (
     format_stats,
 )
 from .gametools import Failure, GameToolsClient, GameToolsError
+from .names import load_local_catalog
 from .server_formatting import format_server_result
 
 if TYPE_CHECKING:
@@ -57,6 +58,12 @@ except ValidationError as exc:
     invalid_fields = ", ".join(str(error["loc"][0]) for error in exc.errors())
     logger.error("[Battlefield] 插件配置无效 {}", invalid_fields)
     raise RuntimeError("Battlefield 插件配置无效") from None
+
+if config.battlefield_name_catalog_path is not None:
+    try:
+        load_local_catalog(config.battlefield_name_catalog_path)
+    except (OSError, ValueError, RecursionError) as exc:
+        logger.warning("[Battlefield] 本地译名表读取失败，使用内置词表（{}）", type(exc).__name__)
 
 driver = get_driver()
 # 某些宿主只在加载插件期间切换到其配置目录。

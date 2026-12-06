@@ -16,6 +16,7 @@ from time import monotonic, time
 from urllib.parse import urlsplit
 
 import httpx
+from nonebot import logger
 from PIL import Image
 
 from ..config import Config
@@ -34,6 +35,10 @@ MAX_PENDING = 64
 CACHE_TTL = 7 * 24 * 3600
 FAIL_TTL = 60
 CACHE_FILENAME = re.compile(r"[a-f0-9]{64}\.img")
+
+
+class AssetError(ValueError):
+    """A fixed diagnostic reason that contains no asset URL or local path."""
 
 
 def asset_filename(key: str) -> str:
@@ -80,21 +85,23 @@ def decode_image(content: bytes) -> Image.Image:
         return image.convert("RGBA")
 
 
-def _checked_file(path: Path, size: int, *, expires: bool = False) -> bytes | None:
+def _read_file(path: Path, size: int, *, expires: bool = False) -> bytes | None:
+    stat = path.stat()
+    if path.is_symlink() or not path.is_file():
+        raise AssetError("local_path")
+    if stat.st_size > size:
+        raise AssetError("too_large")
+    if expires and time() - stat.st_mtime >= CACHE_TTL:
+        return None
+    with path.open("rb") as stream:
+        content = stream.read(size + 1)
+    if len(content) > size:
+        raise AssetError("too_large")
     try:
-        stat = path.stat()
-        if path.is_symlink() or not path.is_file() or stat.st_size > size:
-            return None
-        if expires and time() - stat.st_mtime >= CACHE_TTL:
-            return None
-        with path.open("rb") as stream:
-            content = stream.read(size + 1)
-        if len(content) > size:
-            return None
         decode_image(content).close()
         return content
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-        return None
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise AssetError("decode_failed") from exc
 
 
 class DiskCache:
@@ -106,7 +113,10 @@ class DiskCache:
         if not self.capacity:
             return None
         path = self.directory / asset_filename(key)
-        content = _checked_file(path, min(self.capacity, MAX_DOWNLOAD), expires=True)
+        try:
+            content = _read_file(path, min(self.capacity, MAX_DOWNLOAD), expires=True)
+        except (OSError, AssetError):
+            content = None
         if content is None:
             path.unlink(missing_ok=True)
         else:
@@ -182,6 +192,7 @@ class AssetManager:
         self._cache_checked = False
         self._pending: dict[str, asyncio.Task] = {}
         self._failed: OrderedDict[str, float] = OrderedDict()
+        self._diagnostics: OrderedDict[tuple[str, str], float] = OrderedDict()
         self._closed = False
         # The URL connects to a pinned, validated address. Disallow cross-origin TLS connection reuse.
         self.http = httpx.AsyncClient(
@@ -194,18 +205,32 @@ class AssetManager:
             transport=transport,
         )
 
-    def _local_images(self, keys: tuple[str, ...]) -> dict[str, bytes]:
+    def _local_images(self, keys: tuple[str, ...]) -> tuple[dict[str, bytes], set[tuple[str, str]]]:
         found = {}
+        issues = set()
+        local = self.local
+        if local is not None and not local.is_dir():
+            issues.add(("local_path", "assets_dir"))
+            local = None
         for key in keys:
             image = None
-            if self.local is not None:
+            if local is not None:
                 filename = f"{key}.png" if key in STATIC_NAMES else asset_filename(key)
-                image = _checked_file(self.local / filename, MAX_LOCAL)
+                subject = key if key in STATIC_NAMES else "local_override"
+                try:
+                    image = _read_file(local / filename, MAX_LOCAL)
+                except FileNotFoundError:
+                    if key == "classes-poster":
+                        issues.add(("local_path", subject))
+                except AssetError as exc:
+                    issues.add((str(exc), subject))
+                except OSError:
+                    issues.add(("local_path", subject))
             if image is None:
                 image = self.bundled.get(key)
             if image is not None:
                 found[key] = image
-        return found
+        return found, issues
 
     @cached_property
     def bundled(self) -> dict[str, bytes]:
@@ -217,13 +242,39 @@ class AssetManager:
                 pass
         return images
 
-    async def resolve(self, keys: tuple[str, ...]) -> dict[str, bytes]:
+    def _note(self, reason: str, subject: str) -> None:
+        key = (reason, subject)
+        now = monotonic()
+        if self._diagnostics.get(key, 0) > now:
+            return
+        self._diagnostics[key] = now + FAIL_TTL
+        self._diagnostics.move_to_end(key)
+        if len(self._diagnostics) > MAX_FILES:
+            self._diagnostics.popitem(last=False)
+        level = "WARNING" if reason == "local_path" else "DEBUG"
+        logger.log(level, "[Battlefield] 素材 {}（{}）", reason, subject)
+
+    async def resolve(
+        self, keys: tuple[str, ...], *, missing: tuple[str, ...] = ()
+    ) -> dict[str, bytes]:
         if self._closed:
             return {}
-        found = await _disk(self._local_images, keys)
-        if not self.remote or self._closed:
-            return found
-        pending = tuple(key for key in keys if key not in found and approved_url(key) is not None)
+        found, issues = await _disk(self._local_images, keys)
+        for reason, subject in issues:
+            self._note(reason, subject)
+        for subject in missing:
+            self._note("upstream_missing", subject)
+        pending = []
+        for key in keys:
+            if key in found or key in STATIC_NAMES or key.startswith("map:"):
+                continue
+            url = approved_url(key)
+            if url is None:
+                self._note("origin_rejected", "remote")
+            elif not self.remote:
+                self._note("remote_disabled", url.host)
+            else:
+                pending.append(key)
         values = await asyncio.gather(*(self._get(key) for key in pending))
         found.update((key, image) for key, image in zip(pending, values, strict=True) if image)
         return found
@@ -260,37 +311,45 @@ class AssetManager:
             try:
                 async with asyncio.timeout(self.timeout):
                     content = await self._download(key)
-                image = await _disk(decode_image, content)
-                image.close()
-            except (
-                TimeoutError,
-                OSError,
-                ValueError,
-                SyntaxError,
-                httpx.HTTPError,
-                Image.DecompressionBombError,
-            ):
+                try:
+                    image = await _disk(decode_image, content)
+                    image.close()
+                except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+                    raise AssetError("decode_failed") from exc
+            except (TimeoutError, httpx.TimeoutException):
+                reason = "timeout"
+            except AssetError as exc:
+                reason = str(exc)
+            except (OSError, ValueError, httpx.HTTPError):
+                reason = "network_error"
+            else:
+                try:
+                    async with self._disk_lock:
+                        await _disk(self.cache.store, key, content)
+                except OSError:
+                    pass
+                return content
+            url = approved_url(key)
+            self._note(reason, url.host if url is not None else "remote")
+            if not self._closed:
                 self._failed[key] = monotonic() + FAIL_TTL
                 self._failed.move_to_end(key)
                 if len(self._failed) > MAX_FILES:
                     self._failed.popitem(last=False)
-                return None
-            try:
-                async with self._disk_lock:
-                    await _disk(self.cache.store, key, content)
-            except OSError:
-                pass
-            return content
+            return None
 
     async def _download(self, key: str) -> bytes:
         url = approved_url(key)
         if url is None:
-            raise ValueError("invalid image URL")
+            raise AssetError("origin_rejected")
         host = url.host
-        address = await self._resolver(host)
-        ip = ipaddress.ip_address(address)
+        try:
+            address = await self._resolver(host)
+            ip = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise AssetError("origin_rejected") from exc
         if not ip.is_global or ip.is_multicast or ip.is_reserved:
-            raise ValueError("unsupported network address")
+            raise AssetError("origin_rejected")
         async with self.http.stream(
             "GET",
             url.copy_with(host=address),
@@ -301,13 +360,15 @@ class AssetManager:
                 response.status_code != 200
                 or response.headers.get("content-encoding", "identity") != "identity"
             ):
-                raise ValueError("unexpected image response")
+                raise AssetError(
+                    f"http_{response.status_code}" if response.status_code != 200 else "encoding"
+                )
             if int(response.headers.get("content-length", "0")) > MAX_DOWNLOAD:
-                raise ValueError("image length exceeds the limit")
+                raise AssetError("too_large")
             content = bytearray()
             async for chunk in response.aiter_bytes(chunk_size=65536):
                 if len(content) + len(chunk) > MAX_DOWNLOAD:
-                    raise ValueError("image length exceeds the limit")
+                    raise AssetError("too_large")
                 content.extend(chunk)
             return bytes(content)
 
@@ -318,4 +379,5 @@ class AssetManager:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
         self._failed.clear()
+        self._diagnostics.clear()
         await self.http.aclose()

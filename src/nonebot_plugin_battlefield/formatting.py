@@ -11,6 +11,7 @@ from .bf1_details import (
 )
 from .commands import EQUIPMENT_USAGE
 from .gametools import Failure
+from .names import display_name
 
 HELP = "\n".join(
     (
@@ -40,6 +41,7 @@ INVALID_EAID = "EAID 应为 4–16 位英文字母、数字、下划线或连字
 INVALID_PERSONA_ID = "Persona ID 请写成 # 加正整数，例如 #794397421。数字须在 1–9223372036854775807 之间，且无前导零。"
 DB_UNAVAILABLE = "战地插件的账户数据库暂时不可用，请稍后再试。"
 ERROR_MESSAGES = {
+    Failure.IDENTITY_MISMATCH: "无法核实返回的玩家身份。请核对 EAID，或使用已核实的 #PersonaID 查询。",
     Failure.NOT_FOUND: "在当前平台找不到该《战地1》玩家，请检查 EAID 或 Persona ID。",
     Failure.TIMEOUT: "GameTools 查询超时，请稍后再试。",
     Failure.RATE_LIMITED: "GameTools 查询受到限流，请稍后再试。",
@@ -77,9 +79,17 @@ def format_stats(stats: BF1Stats, platform: str) -> str:
 
 
 def _entry_label(entry: DetailEntry) -> str:
+    groups = {
+        WeaponStats: "weapons",
+        VehicleStats: "vehicles",
+        ClassStats: "classes",
+        ModeStats: "modes",
+    }
+    translated = display_name(groups[type(entry)], entry.name)
+    name = entry.name if translated == entry.name else f"{translated}｜{entry.name}"
     if isinstance(entry, (WeaponStats, VehicleStats)) and entry.category:
-        return f"{entry.name}（{entry.category}）"
-    return entry.name
+        return f"{name}（{entry.category}）"
+    return name
 
 
 def _entry_line(entry: DetailEntry, rank: int | None) -> str:
