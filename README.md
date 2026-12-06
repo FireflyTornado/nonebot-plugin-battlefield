@@ -1,6 +1,6 @@
 # nonebot-plugin-battlefield
 
-为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。`0.3.0` 使用 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台，以中文纯文本回复。
+为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。本分支的 `0.4.0.dev0` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
 
 ## 指令
 
@@ -10,9 +10,9 @@
 | `/bfunbind` | 解除当前绑定。重复解绑会提示当前没有绑定。 | |
 | `/bfme` | 查看当前绑定。 | |
 | `/bfhelp` | 查看指令和选项。 | |
-| `/bf1 stats [玩家]` | 基础战绩。 | `战绩` |
-| `/bf1 weapons [玩家]` | 武器战绩，默认按击杀数取前 5 项。 | `武器` |
-| `/bf1 vehicles [玩家]` | 载具战绩，默认按击杀数取前 5 项。 | `载具` |
+| `/bf1 stats [玩家]` | 图片展示基础战绩及击杀前三武器、载具。文字展示原基础战绩。 | `战绩` |
+| `/bf1 weapons [玩家]` | 武器战绩，图片默认 2 列 × 5 行，文字默认 5 项。 | `武器` |
+| `/bf1 vehicles [玩家]` | 载具战绩，图片默认 2 列 × 5 行，文字默认 5 项。 | `载具` |
 | `/bf1 classes [玩家]` | 兵种战绩。 | `兵种` |
 | `/bf1 modes [玩家]` | 游戏模式战绩。 | `模式` |
 | `/bf1 servers <关键词>` | 搜索服务器，可按地区、平台、模式或空位筛选。 | `服务器` |
@@ -23,15 +23,22 @@
 
 ```text
 /bf1 stats
-/bf1 stats #794397421
-/bf1 weapons ExampleEAID --limit 10
+/bf1 stats #794397421 --text
+/bf1 weapons ExampleEAID --limit 13
+/bf1 vehicles --rows 3 --cols 3 --limit 8
 /bf1 weapons --name "SMLE MKIII"
 /bf1 vehicles ExampleEAID --name "Heavy Tank"
 /bf1 兵种
 /bf1 模式 #794397421
 ```
 
-武器和载具可以指定 `--limit 1` 到 `--limit 10`，或使用 `--name "完整装备名称"`。选项放在可选的玩家参数后，每次用一个选项。名称包含空格时用英文单引号或双引号括起来。匹配时忽略大小写和连续空白的差异，按完整名称匹配。多条同名记录会提示重名并列出最多三条候选。以 `--` 开头的 EAID 在装备查询中可以用单独的 `--` 标记，例如 `/bf1 weapons -- --Example`。
+`stats`、`weapons`、`vehicles`、`classes`、`modes`、`servers` 和 `server` 可加 `--text`，例如 `/bf1 server 11545730430276 --rotation --text`。
+
+武器和载具可使用 `--name "完整装备名称"` 或数量和网格选项，放在可选的玩家参数后。带空格的名称用英文单引号或双引号括住。匹配忽略大小写和连续空白差异。多条同名记录会提示重名并列出最多三条候选。以 `--` 开头的 EAID 可用单独的 `--` 标记，例如 `/bf1 weapons -- --Example`。
+
+- 图片模式接受 `--rows 1–10`、`--cols 1–3`、`--limit 1–20`。仅指定 `--limit` 时保持两列并自动计算行数。显式指定行或列时，另一个维度沿用默认值，显示数量受网格容量、`--limit` 和 20 项总上限约束。
+- `--name` 查询独立单件详情，与 `--limit`、`--rows`、`--cols` 互斥。文字列表仅接受 `--limit 1–10`，默认 5 项。图片降级到文字时保留单件选择和显式数量意图，文字最多展示 10 件。
+- 图中的勤务星是击杀换算，每 100 击杀计 1 星，击杀未知时省略。兵种竖柱以四大步兵的时长总和为分母，飞行员、坦克兵和骑兵分别列出。分母为零或任一步兵时长缺失时省略比例。
 
 装备击杀数相同的条目并列，保持上游顺序，下一名次按实际占用的条数计算。截取上限时，并列条目也计入条数。缺少击杀数的有效条目排在零击杀条目之后，且无名次。兵种和模式按上游顺序各最多列 12 项。详细战绩消息最多 1,800 字符，受长度限制时会提示展示条数。
 
@@ -69,12 +76,12 @@ EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTool
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.3.0-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev0-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
 
-通过宿主的通用外部插件配置加载。`bot/.env` 中已有 `EXTERNAL_PLUGINS` 时，将插件模块名加入原有 JSON 数组。已安装并启用 0.2.0 的实例可直接沿用此配置。
+通过宿主的通用外部插件配置加载。`bot/.env` 中已有 `EXTERNAL_PLUGINS` 时，将插件模块名加入原有 JSON 数组。已安装并启用 0.3.0 的实例可沿用此配置。
 
 ```ini
 EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
@@ -86,7 +93,7 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 
 ## 配置
 
-0.2.0 的配置项保持有效，两项服务器缓存设置可按需覆盖。可通过宿主 `.env` 或进程环境变量设置。示例见 [.env.example](.env.example)。
+0.3.0 的配置项继续有效。可通过宿主 `.env` 或进程环境变量设置。示例见 [.env.example](.env.example)。
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -99,10 +106,24 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_SERVER_CACHE_TTL` | `10` | 服务器搜索和详情缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_STATUS_CACHE_TTL` | `30` | 在线统计缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_DB_PATH` | `data/battlefield/bindings.sqlite3` | 绑定数据库。相对路径以插件加载时的宿主工作目录为基准。 |
+| `BATTLEFIELD_OUTPUT_MODE` | `image` | 管理员可设为 `text`，沿用原有文字查询。 |
+| `BATTLEFIELD_RENDER_WORKERS` / `BATTLEFIELD_RENDER_WAITING` | `2` / `8` | 并发处理图片和等待任务的额度，范围 1–4 / 0–32。 |
+| `BATTLEFIELD_RENDER_TIMEOUT` | `12` | 从入队到 PNG 交付的总等待秒数，最大 60 秒。 |
+| `BATTLEFIELD_IMAGE_CACHE_DIR` / `BATTLEFIELD_IMAGE_CACHE_MIB` | `data/battlefield/image-cache` / `128` | 远程素材缓存目录及 MiB 上限。设为 0 时停用远程磁盘缓存。各运行实例应使用独立的可写缓存目录。 |
+| `BATTLEFIELD_REMOTE_IMAGES` | `false` | 对已核对使用条件的上游素材启用下载。允许域名见下方。 |
+| `BATTLEFIELD_ASSET_WORKERS` / `BATTLEFIELD_ASSET_TIMEOUT` | `4` / `3` | 素材并发上限和每项网络请求的总秒数，范围 1–8 / 大于 0 至 15。 |
+| `BATTLEFIELD_IMAGE_ASSETS_DIR` | 未设置 | 运营者有权使用的本地图像目录。 |
+| `BATTLEFIELD_IMAGE_FONT_PATH` | Wheel 随附 Noto Sans SC | 可指定本地 TTF/OTF。相对路径基准同数据库路径。 |
+
+### 图片素材
+
+Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC。运营者提供的 `banner.png`、`avatar.png`、`classes-poster.png` 放在素材目录即可覆盖相应位置。兵种海报推荐约 16:9，四个人物按突击、医护、支援、侦察排列。缺海报时用主题底色绘制同样的竖柱和数据，缺装备图时显示同款图片缺失的占位。
+
+指定其他本地素材时，以完整上游 URL 的 UTF-8 SHA-256 加 `.img` 命名。服务器没有地图 URL 时可使用 `map:<上游地图名称>` 算同样的文件名。素材优先读取运营者文件。开启远程后仅从 `eaassets-a.akamaihd.net`、`eaavatarservice.akamaized.net`、`cdn.gametools.network` 下载符合限制的 HTTPS 图片。部署使用游戏内容前需核对许可，并在提供服务的位置标明独立关系。 [EA 内容政策](https://help.ea.com/en/articles/security-and-rules/ea-content-policy/) · [Noto Sans SC 字体及许可](https://github.com/google/fonts/tree/a85815a42757630ce188fdad368c2dfc444d4773/ofl/notosanssc)
 
 ## GameTools 字段映射
 
-一次命令只请求对应的 BF1 接口。玩家战绩接口发送 `platform`、`lang`，并在 `name` 和 `playerid` 之间选择一项。`oid` 和响应的 `userId` 是独立标识，用户输入的 `#PersonaID` 只传入 `playerid`。字段映射结合 OpenAPI 和真实响应核对。[Swagger](https://api.gametools.network/docs) · [OpenAPI](https://api.gametools.network/openapi.json)
+综合图片优先走 `/bf1/all/`，基础数据有效时允许专项段缺失。无效聚合可按既有数据层规则回到基础战绩。独立专项图片可复用同玩家标识、平台、语言和原始字段口径的有效聚合分段。文字版继续走下表接口。玩家查询发送 `platform`、`lang`，并在 `name` 和 `playerid` 之间选择一项。`oid` 和响应的 `userId` 是独立标识。缓存保留原始取数时间，卡片底部只显示该时间。 [Swagger](https://api.gametools.network/docs) · [OpenAPI](https://api.gametools.network/openapi.json)
 
 | 指令 | 接口 | 传 `format_values=false` | 上游字段及含义 |
 | --- | --- | --- | --- |
@@ -135,45 +156,27 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 - 网络错误、超时和部分 5xx 状态最多重试一次。429 依据 `Retry-After` 暂停整个插件向 GameTools 发起新请求，缺少有效值时默认暂停 5 秒。
 - 请求流式读取最多 512 KiB 的 JSON，要求 API 或镜像遵循 `Accept-Encoding: identity`。服务器消息上限为 1,800 字符，描述、列表和单项字符串也有独立上限。插件关闭时取消未完成查询并释放网络资源。
 - SQLite 使用原有复合主键、参数化 SQL 和事务，文件操作在线程中执行。数据库结构仍为 v1。日志使用 `[Battlefield]` 标识，记录失败类别而不输出完整上游响应。
+- PNG 在线程池渲染，限制为 1200×7000、840 万像素、5 MiB。排队、执行和已经超时但仍在工作的线程始终计入额度。图片忙、生成失败或 OneBot 明确拒绝时直接用已有数据降级为文字。投递结果不明时不重发。
+- 素材独立限流，使用 512 项及配置字节上限的磁盘 LRU，正缓存至多 7 天，失败缓存 60 秒。仅允许静态 PNG/JPEG/WebP，远程每件最多 2 MiB，解码最多 400 万像素，拒绝重定向和非公网解析结果。同 URL 合并，临时文件同目录原子替换。
 
-## Ubuntu 原地升级与回退
+## Ubuntu 24.04 实机验证与升级计划
 
-从 0.2.0 升级可沿用原 `EXTERNAL_PLUGINS`、`BATTLEFIELD_*` 设置和绑定库。把两个版本的 Wheel 放到发布目录，先用 `systemctl show` 核对实际 Bot 服务、解释器和工作目录，并确认已有依赖健康。下面的路径采用 MC-QQ-Tools 的 systemd 模板，`wheel_dir` 需替换为实际路径。
-
-```sh
-bot_python=/opt/mc-qq-auth/bot/.venv/bin/python
-wheel_dir=/path/to/release
-sudo systemctl show mc-qq-bot.service -p ExecStart -p WorkingDirectory
-sudo "$bot_python" -m pip check
-```
-
-可使用 SQLite 的 `.backup` 命令备份实际 `BATTLEFIELD_DB_PATH`。默认路径示例如下，配置为其他路径时使用实际文件。
+先在与生产环境同样规格的 Ubuntu 24.04 验证实例使用 Python 3.12、宿主锁定依赖，以及独立测试绑定库和 OneBot 连接。用 `python -m pip check` 和下列命令确认解释器及 Pillow 版本。对 4 核 4 GB 共享服务器先使用默认 2 个渲染线程、8 个等待额度。
 
 ```sh
-db=/opt/mc-qq-auth/bot/data/battlefield/bindings.sqlite3
-sudo sqlite3 -readonly "$db" ".backup '${db}.before-0.3.0.bak'"
+python -m pip check
+python -c "import sys, PIL; print(sys.version, PIL.__version__)"
+python -m pip install --no-deps --upgrade /path/to/nonebot_plugin_battlefield-0.4.0.dev0-py3-none-any.whl
+python -m pip check
 ```
 
-安装 Wheel，检查依赖，然后重启 Bot 服务。`--no-deps` 适用于已正常运行 0.2.0 且通过 `pip check` 的环境，可保留宿主锁定的共享依赖版本。
+1. 复制测试用 `bindings.sqlite3`，核对 `/bfme`、指定玩家、绑定玩家、`--text` 和全局 `text` 模式。
+2. 在真机 QQ 中检查综合三列、武器 2×5、20 项边界、载具、兵种竖柱、模式、服务器表格及详情三种视图。确认 OneBot 接受内存 Base64 PNG，检查 QQ 压缩后的长卡可读性。
+3. 在测试环境跑离线基准并记录 RSS、队列占用、P95 和文字降级。设置测试素材目录以后再验海报及授权装备，模拟断网、缺图、无效字体及重启。
+4. 实机通过后安排生产窗口。核对宿主的 systemd 单元、实际解释器和工作目录，先用 SQLite `.backup` 备份绑定库。保持现有 `EXTERNAL_PLUGINS`、数据库路径和依赖锁，使用实际 Bot 虚拟环境安装经确认的 Wheel，通过 `pip check` 后重启并查看日志。
+5. 若图片不适合当前宿主，先设置 `BATTLEFIELD_OUTPUT_MODE=text` 并重启。若需回退整个插件，在同一解释器用 `pip install --no-deps --force-reinstall` 安装旧的 0.3.0 Wheel，依赖检查通过后重启。现有 v1 绑定数据库可继续使用。
 
-```sh
-sudo "$bot_python" -m pip install --no-deps --upgrade \
-  "$wheel_dir/nonebot_plugin_battlefield-0.3.0-py3-none-any.whl"
-sudo "$bot_python" -m pip check
-sudo systemctl restart mc-qq-bot.service
-sudo journalctl -u mc-qq-bot.service -n 80 --no-pager
-```
-
-确认 `[EXTERNAL_PLUGINS]` 显示加载成功并检查 QQ 连接。先用已绑定账户发送 `/bfme` 和 `/bf1 stats`，再用未绑定账户搜索服务器，复制返回的 GameID 并选择同一平台查看详情、轮换和设置。分别查询 PC、PS4 和 Xbox One 的在线状态，并核对总计、地区与分类。
-
-回退时，在同一虚拟环境安装 0.2.0 Wheel，通过依赖检查后重启 Bot。0.2.0 可直接读写现有 SQLite 文件。
-
-```sh
-sudo "$bot_python" -m pip install --no-deps \
-  "$wheel_dir/nonebot_plugin_battlefield-0.2.0-py3-none-any.whl"
-sudo "$bot_python" -m pip check
-sudo systemctl restart mc-qq-bot.service
-```
+当前产物是本地测试包。Ubuntu 实机、真实 QQ 交付与生产升级仍待审批和验收。
 
 ## 本地检查与打包
 
@@ -189,4 +192,4 @@ python -m unittest discover -v
 python -m build
 ```
 
-`dist/` 会生成 `nonebot_plugin_battlefield-0.3.0-py3-none-any.whl` 和 `nonebot_plugin_battlefield-0.3.0.tar.gz`。
+`python -m build --wheel` 在 `dist/` 生成阶段测试 Wheel。构建只需要正式源码、打包配置及随附的五个资源文件。回归测试和脱敏 fixture 在源码仓库运行。

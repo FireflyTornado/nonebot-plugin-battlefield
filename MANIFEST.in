@@ -1,2 +1,2 @@
 include .env.example
-include tests/__init__.py
+prune tests

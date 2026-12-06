@@ -1,11 +1,12 @@
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
+from datetime import datetime
 from itertools import islice
 from typing import Literal
 
 from nonebot import logger
 
-from .bf1_values import count, label
+from .bf1_values import asset_url, count, label
 from .gametools import Failure, GameToolsError
 
 ServerKind = Literal["servers", "server", "status"]
@@ -34,6 +35,7 @@ class ServerSearch:
     limit: int = 5
     mode: str | None = None
     slots: str | None = None
+    text: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +43,7 @@ class ServerQuery:
     game_id: str
     platform: str | None = None
     view: Literal["rotation", "settings"] | None = None
+    text: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,12 +90,14 @@ class ServerSummary:
     capacity: int | None
     queue: int | None
     official: bool | None
+    map_image_url: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
 class ServerResults:
     platform: str
     servers: tuple[ServerSummary, ...]
+    queried_at: datetime | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +124,7 @@ class ServerDetails:
     settings: tuple[ServerSetting, ...] | None
     rotation_truncated: bool
     settings_truncated: bool
+    queried_at: datetime | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +186,7 @@ def _summary(data: dict[str, object], identifier: str, *, detail: bool) -> Serve
         capacity=capacity,
         queue=count(data.get("inQueue" if detail else "inQue")),
         official=official if type(official) is bool else None,
+        map_image_url=asset_url(data.get("currentMapImage" if detail else "url")),
     )
 
 

@@ -1,3 +1,4 @@
+import base64
 import sqlite3
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from nonebot.adapters.onebot.v11 import (
     Message,
     PrivateMessageEvent,
 )
+from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
 from nonebot.message import handle_event
 
 from nonebot_plugin_battlefield.database import BindingDatabase
@@ -87,6 +89,15 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"userName": name, **details[kind]})
 
         self.enterContext(patch.object(plugin.module, "database", self.db))
+        original_config = plugin.module.config
+        self.enterContext(
+            patch.object(
+                plugin.module,
+                "config",
+                original_config.model_copy(update={"battlefield_output_mode": "text"}),
+            )
+        )
+        self.enterContext(patch.object(plugin.module, "_image_config", plugin.module.config))
         self.enterContext(
             patch.object(
                 plugin.module,
@@ -101,7 +112,9 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         await plugin.module.startup()
         self.addAsyncCleanup(plugin.module.shutdown)
 
-    async def message(self, text: str, *, group_id=None, user_id=10001, anonymous=False) -> str:
+    async def message(
+        self, text: str, *, group_id=None, user_id=10001, anonymous=False, send_count=1
+    ) -> str:
         kwargs = dict(
             time=0,
             self_id=10000,
@@ -121,8 +134,63 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             event = GroupMessageEvent(message_type="group", group_id=group_id, **kwargs)
         self.sender.reset_mock()
         await handle_event(self.bot, event)
-        self.sender.assert_awaited_once()
-        return str(self.sender.call_args.kwargs["message"])
+        self.assertEqual(self.sender.await_count, send_count)
+        return str(self.sender.call_args.kwargs["message"]) if send_count else ""
+
+    def enable_images(self, **settings) -> None:
+        config = plugin.module.config.model_copy(
+            update={
+                "battlefield_output_mode": "image",
+                "battlefield_image_cache_dir": self.db_path.parent / "assets",
+                **settings,
+            }
+        )
+        self.enterContext(patch.object(plugin.module, "config", config))
+        self.enterContext(patch.object(plugin.module, "_image_config", config))
+
+    async def test_image_onebot_routes_and_snapshot_reuse(self) -> None:
+        self.enable_images()
+        await self.start_plugin()
+        images = plugin.module.image_service
+        self.assertIsNotNone(images)
+        await self.message("/bf1 stats DemoPlayer")
+        sent = Message(self.sender.call_args.kwargs["message"])
+        self.assertEqual(sent[0].type, "image")
+        value = sent[0].data["file"]
+        self.assertTrue(value.startswith("base64://"))
+        self.assertEqual(base64.b64decode(value[9:])[:8], b"\x89PNG\r\n\x1a\n")
+        await self.message('/bf1 武器 DemoPlayer --name "Aggregate only"')
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.requests[-1].path, "/bf1/all/")
+        self.assertIn("击杀 240", await self.message("/bf1 stats DemoPlayer --text"))
+        self.assertEqual(self.requests[-1].path, "/bf1/stats/")
+        self.assertIn("SMLE MKIII", await self.message("/bf1 weapons DemoPlayer --text"))
+        self.assertEqual(self.requests[-1].path, "/bf1/weapons/")
+        await self.message("/bf1 servers Public")
+        self.assertEqual(Message(self.sender.call_args.kwargs["message"])[0].type, "image")
+        await self.message("/bf1 server 12345678901234 --settings")
+        self.assertEqual(Message(self.sender.call_args.kwargs["message"])[0].type, "image")
+        await plugin.module.shutdown()
+        self.assertTrue(images.assets.http.is_closed)
+        self.assertEqual(images.pending, 0)
+
+    async def test_image_send_fallback_only_on_explicit_failure(self) -> None:
+        self.enable_images()
+        await self.start_plugin()
+        self.sender.side_effect = [ActionFailed(retcode=100), {}]
+        response = await self.message("/bf1 stats DemoPlayer", send_count=2)
+        self.assertIn("击杀 888", response)
+        self.assertEqual(len(self.requests), 1)
+        self.sender.side_effect = NetworkError("ambiguous result")
+        await self.message("/bf1 stats DemoPlayer")
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_missing_font_uses_text_without_an_extra_request(self) -> None:
+        self.enable_images(battlefield_image_font_path=self.db_path.parent / "missing.ttf")
+        await self.start_plugin()
+        response = await self.message("/bf1 stats DemoPlayer")
+        self.assertIn("击杀 888", response)
+        self.assertEqual([req.path for req in self.requests], ["/bf1/all/"])
 
     async def test_plugin_loads_with_host_driver_and_runs_lifecycle(self) -> None:
         self.assertEqual(plugin.name, "nonebot_plugin_battlefield")

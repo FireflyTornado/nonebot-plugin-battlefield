@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import sqlite3
+from typing import TYPE_CHECKING
 
 from nonebot import get_driver, get_plugin_config, logger, on_command
 from nonebot.adapters.onebot.v11 import (
@@ -8,6 +11,7 @@ from nonebot.adapters.onebot.v11 import (
     MessageEvent,
     MessageSegment,
 )
+from nonebot.adapters.onebot.v11.exception import ActionFailed, ApiNotAvailable, NetworkError
 from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 from nonebot.plugin import PluginMetadata
@@ -15,7 +19,8 @@ from nonebot.rule import is_type
 from pydantic import ValidationError
 
 from .bf1 import BF1Service, BF1Stats, InvalidPersonaID, NoBinding
-from .bf1_servers import ServerQuery, ServerRequest
+from .bf1_aggregate import BF1Aggregate
+from .bf1_servers import ServerDetails, ServerQuery, ServerRequest, ServerResults, ServerSearch
 from .bindings import BindingService, InvalidEAID
 from .commands import InvalidQuery, QueryCommand, parse_command
 from .config import Config
@@ -32,6 +37,10 @@ from .formatting import (
 )
 from .gametools import Failure, GameToolsClient, GameToolsError
 from .server_formatting import format_server_result
+
+if TYPE_CHECKING:
+    from .rendering.models import Card
+    from .rendering.service import ImageService
 
 __plugin_meta__ = PluginMetadata(
     name="战地系列查询",
@@ -54,15 +63,34 @@ driver = get_driver()
 database = BindingDatabase(config.battlefield_db_path.absolute())
 bindings: BindingService | None = None
 bf1_service: BF1Service | None = None
+image_service: ImageService | None = None
+_image_config = config.model_copy(
+    update={
+        name: path.absolute()
+        for name in (
+            "battlefield_image_cache_dir",
+            "battlefield_image_assets_dir",
+            "battlefield_image_font_path",
+        )
+        if (path := getattr(config, name)) is not None
+    }
+)
 
 
 @driver.on_startup
 async def startup() -> None:
-    global bindings, bf1_service
+    global bindings, bf1_service, image_service
     try:
         bf1_service = BF1Service(GameToolsClient(config), None, config)
     except ValueError as exc:
         logger.error("[Battlefield] 查询服务初始化失败（{}）", type(exc).__name__)
+    if _image_config.battlefield_output_mode == "image":
+        try:
+            from .rendering.service import ImageService
+
+            image_service = ImageService(_image_config)
+        except (ImportError, OSError, ValueError) as exc:
+            logger.warning("[Battlefield] 图片服务初始化失败（{}）", type(exc).__name__)
     try:
         await database.initialize()
         bindings = BindingService(database)
@@ -74,10 +102,15 @@ async def startup() -> None:
 
 @driver.on_shutdown
 async def shutdown() -> None:
-    global bindings, bf1_service
+    global bindings, bf1_service, image_service
     service, bf1_service, bindings = bf1_service, None, None
-    if service is not None:
-        await service.aclose()
+    images, image_service = image_service, None
+    try:
+        if service is not None:
+            await service.aclose()
+    finally:
+        if images is not None:
+            await images.aclose()
 
 
 onebot_rule = is_type(MessageEvent)
@@ -163,18 +196,26 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
         message.extract_plain_text() if all(segment.is_text() for segment in message) else None
     )
     try:
-        query = parse_command(plain_text)
+        query = parse_command(plain_text, image=config.battlefield_output_mode == "image")
     except InvalidQuery as exc:
         await bf1_command.finish(str(exc))
     service = bf1_service
     if service is None:
         await bf1_command.finish("战地插件暂时不可用，请稍后再试。")
+    images = image_service
     if not isinstance(query, QueryCommand):
-        await _handle_server_query(service, query)
+        await _handle_server_query(service, query, images)
         return
+    if query.text:
+        images = None
     try:
         user = await _binding_user(bf1_command, bot, event) if query.player is None else None
-        result = await service.query_for(user, query.kind, query.player)
+        if images is not None and query.kind == "stats":
+            result = await service.aggregate_or_stats_for(user, query.player)
+        else:
+            result = await service.query_for(
+                user, query.kind, query.player, reuse_aggregate=images is not None
+            )
     except NoBinding:
         await bf1_command.finish(
             f"{NO_BINDING}\n也可使用 /bf1 {query.kind} <EAID 或 #PersonaID> 直接查询。"
@@ -188,6 +229,13 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
     except sqlite3.Error as exc:
         logger.error("[Battlefield] 战绩查询读取绑定失败（{}）", type(exc).__name__)
         await bf1_command.finish(DB_UNAVAILABLE)
+    if images is not None:
+        from .rendering.models import player_card
+
+        card = player_card(result, grid=query.grid, name=query.equipment_name)
+        await _try_image(images, card)
+    if isinstance(result, BF1Aggregate):
+        result = result.stats
     if isinstance(result, BF1Stats):
         reply = format_stats(result, service.platform)
     else:
@@ -197,7 +245,22 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
     await bf1_command.finish(MessageSegment.text(reply))
 
 
-async def _handle_server_query(service: BF1Service, query: ServerRequest) -> None:
+async def _try_image(images: ImageService, card: Card | None) -> None:
+    if card is None or (data := await images.image(card)) is None:
+        return
+    try:
+        await bf1_command.send(MessageSegment.image(data, cache=False, proxy=False))
+    except (ActionFailed, ApiNotAvailable) as exc:
+        logger.warning("[Battlefield] OneBot 拒绝图片消息（{}）", type(exc).__name__)
+        return
+    except NetworkError as exc:
+        logger.warning("[Battlefield] OneBot 图片消息投递状态未知（{}）", type(exc).__name__)
+    await bf1_command.finish()
+
+
+async def _handle_server_query(
+    service: BF1Service, query: ServerRequest, images: ImageService | None
+) -> None:
     try:
         result = await service.query_server(query)
     except GameToolsError as exc:
@@ -213,4 +276,13 @@ async def _handle_server_query(service: BF1Service, query: ServerRequest) -> Non
                 Failure.API_UNAVAILABLE if reason is Failure.NOT_FOUND else reason
             ]
         await bf1_command.finish(reply)
+    if images is not None:
+        from .rendering.models import Card, SearchCard, ServerCard
+
+        if isinstance(query, ServerSearch) and not query.text and isinstance(result, ServerResults):
+            await _try_image(images, Card(None, SearchCard(result, query)))
+        elif (
+            isinstance(query, ServerQuery) and not query.text and isinstance(result, ServerDetails)
+        ):
+            await _try_image(images, Card(None, ServerCard(result, query)))
     await bf1_command.finish(MessageSegment.text(format_server_result(result, query)))

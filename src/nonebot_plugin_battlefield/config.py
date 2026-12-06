@@ -14,6 +14,17 @@ class Config(BaseModel):
     battlefield_server_cache_ttl: float = Field(default=10, ge=0, le=300)
     battlefield_status_cache_ttl: float = Field(default=30, ge=0, le=300)
     battlefield_db_path: Path = Path("data/battlefield/bindings.sqlite3")
+    battlefield_output_mode: Literal["image", "text"] = "image"
+    battlefield_render_workers: int = Field(default=2, ge=1, le=4)
+    battlefield_render_waiting: int = Field(default=8, ge=0, le=32)
+    battlefield_render_timeout: float = Field(default=12, gt=0, le=60)
+    battlefield_image_cache_dir: Path = Path("data/battlefield/image-cache")
+    battlefield_image_cache_mib: int = Field(default=128, ge=0, le=1024)
+    battlefield_image_assets_dir: Path | None = None
+    battlefield_image_font_path: Path | None = None
+    battlefield_remote_images: bool = False
+    battlefield_asset_workers: int = Field(default=4, ge=1, le=8)
+    battlefield_asset_timeout: float = Field(default=3, gt=0, le=15)
 
     @field_validator("battlefield_api_base_url")
     @classmethod

@@ -67,6 +67,8 @@ SEARCH_USAGE = "用法 /bf1 servers <服务器关键词> [--region 地区] [--pl
 SERVER_USAGE = "用法 /bf1 server <GameID> [--platform 平台] [--rotation 或 --settings]。"
 STATUS_USAGE = "用法 /bf1 status [--platform pc|ps4|xboxone]。"
 EQUIPMENT_USAGE = '装备查询可加 --limit <1–10> 或 --name "完整装备名称"，每次只用一个选项。'
+IMAGE_EQUIPMENT_USAGE = '图片支持 --rows 1–10、--cols 1–3、--limit 1–20，或 --name "完整装备名称"。'
+MAX_IMAGE_EQUIPMENT = 20
 MAX_COMMAND_LENGTH = 400
 
 
@@ -75,14 +77,27 @@ class InvalidQuery(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class EquipmentGrid:
+    rows: int = 5
+    cols: int = 2
+    limit: int = MAX_IMAGE_EQUIPMENT
+
+    @property
+    def capacity(self) -> int:
+        return min(self.rows * self.cols, self.limit, MAX_IMAGE_EQUIPMENT)
+
+
+@dataclass(frozen=True, slots=True)
 class QueryCommand:
     kind: QueryKind
     player: str | None = None
     limit: int = MAX_OTHER_LIMIT
     equipment_name: str | None = None
+    text: bool = False
+    grid: EquipmentGrid | None = None
 
 
-def parse_command(text: str | None) -> QueryCommand | ServerRequest:
+def parse_command(text: str | None, *, image: bool = True) -> QueryCommand | ServerRequest:
     if text is None or len(text) > MAX_COMMAND_LENGTH:
         raise InvalidQuery(USAGE)
     words = text.split(maxsplit=1)
@@ -95,9 +110,14 @@ def parse_command(text: str | None) -> QueryCommand | ServerRequest:
         raise InvalidQuery(USAGE)
     if kind not in {"weapons", "vehicles"}:
         args = remainder.split()
+        text_only = "--text" in args
+        if args.count("--text") > 1:
+            raise InvalidQuery("参数 --text 只能填写一次。")
+        if text_only:
+            args.remove("--text")
         if len(args) > 1:
             raise InvalidQuery(USAGE)
-        return QueryCommand(kind, args[0] if args else None)
+        return QueryCommand(kind, args[0] if args else None, text=text_only)
 
     try:
         args = shlex.split(remainder, comments=False)
@@ -106,6 +126,10 @@ def parse_command(text: str | None) -> QueryCommand | ServerRequest:
             "参数引号未闭合或转义不完整。含空格的装备名称请用英文引号括起来。"
         ) from None
 
+    # Allow the output flag before a player or among the other options.
+    first_text = bool(args and args[0] == "--text")
+    if first_text:
+        args.pop(0)
     player = None
     if args and args[0] == "--":
         # 单独的 -- 允许查询以两个连字符开头的 EAID。
@@ -115,21 +139,52 @@ def parse_command(text: str | None) -> QueryCommand | ServerRequest:
         player = args.pop(0)
     elif args and not args[0].startswith("--"):
         player = args.pop(0)
-    if not args:
-        return QueryCommand(kind, player, DEFAULT_EQUIPMENT_LIMIT)
-    if len(args) != 2:
-        raise InvalidQuery(EQUIPMENT_USAGE)
-    option, value = args
-    if option == "--limit":
-        if re.fullmatch(r"[1-9][0-9]?", value) is None or int(value) > MAX_EQUIPMENT_LIMIT:
-            raise InvalidQuery(f"--limit 请输入 1–{MAX_EQUIPMENT_LIMIT} 之间的整数。")
-        return QueryCommand(kind, player, int(value))
-    if option == "--name":
-        name = label(value, MAX_EQUIPMENT_NAME)
+    options = {"--text": ""} if first_text else {}
+    tail = iter(args)
+    for option in tail:
+        if option in options:
+            raise InvalidQuery(f"参数 {option} 只能填写一次。")
+        if option == "--text":
+            options[option] = ""
+        elif option in {"--limit", "--name", "--rows", "--cols"}:
+            options[option] = next(tail, "")
+        else:
+            usage = IMAGE_EQUIPMENT_USAGE if image and "--text" not in options else EQUIPMENT_USAGE
+            raise InvalidQuery(usage)
+    text_only = "--text" in options
+    image = image and not text_only
+    if "--name" in options:
+        if options.keys() & {"--limit", "--rows", "--cols"}:
+            raise InvalidQuery(
+                "按完整名称查询与网格/数量参数冲突，每次只用一种查询方式（原用法每次只用一个选项）。"
+            )
+        name = label(options["--name"], MAX_EQUIPMENT_NAME)
         if name is None or name.startswith("--"):
             raise InvalidQuery("--name 需要有效的完整装备名称。")
-        return QueryCommand(kind, player, equipment_name=name)
-    raise InvalidQuery(EQUIPMENT_USAGE)
+        return QueryCommand(kind, player, equipment_name=name, text=text_only)
+    max_limit = MAX_IMAGE_EQUIPMENT if image else MAX_EQUIPMENT_LIMIT
+    limit = _bounded_option(options, "--limit", max_limit)
+    if not image:
+        if options.keys() & {"--rows", "--cols"}:
+            raise InvalidQuery("--rows 和 --cols 仅用于图片模式。")
+        return QueryCommand(kind, player, limit or DEFAULT_EQUIPMENT_LIMIT, text=text_only)
+    cols = _bounded_option(options, "--cols", 3)
+    rows = _bounded_option(options, "--rows", 10)
+    if limit is not None and cols is None and rows is None:
+        rows = (limit + 1) // 2
+    grid = EquipmentGrid(rows or 5, cols or 2, limit or MAX_IMAGE_EQUIPMENT)
+    return QueryCommand(
+        kind, player, min(limit or DEFAULT_EQUIPMENT_LIMIT, MAX_EQUIPMENT_LIMIT), grid=grid
+    )
+
+
+def _bounded_option(options: dict[str, str], option: str, maximum: int) -> int | None:
+    value = options.get(option)
+    if value is None:
+        return None
+    if re.fullmatch(r"[1-9][0-9]?", value) is None or int(value) > maximum:
+        raise InvalidQuery(f"{option} 请输入 1–{maximum} 之间的整数。")
+    return int(value)
 
 
 def _server_command(kind: ServerKind, text: str) -> ServerRequest:
@@ -144,6 +199,8 @@ def _server_command(kind: ServerKind, text: str) -> ServerRequest:
     if kind == "servers":
         allowed |= {"--region", "--mode", "--slots", "--limit"}
     flags = {"--rotation", "--settings"} if kind == "server" else set()
+    if kind != "status":
+        flags.add("--text")
     options: dict[str, str] = {}
     tail = iter(args[start:])
     for option in tail:
@@ -180,7 +237,10 @@ def _server_command(kind: ServerKind, text: str) -> ServerRequest:
         if rotation and settings:
             raise InvalidQuery("--rotation 和 --settings 每次只能使用一个。")
         return ServerQuery(
-            identifier, platform, "rotation" if rotation else "settings" if settings else None
+            identifier,
+            platform,
+            "rotation" if rotation else "settings" if settings else None,
+            "--text" in options,
         )
 
     keyword = label(" ".join(positionals), 128)
@@ -208,4 +268,4 @@ def _server_command(kind: ServerKind, text: str) -> ServerRequest:
         slots = SLOT_FILTERS.get(slots.casefold())
         if slots is None:
             raise InvalidQuery("空位筛选须为 none、oneToFive、sixToTen 或 tenPlus。")
-    return ServerSearch(keyword, platform, region, int(limit), mode, slots)
+    return ServerSearch(keyword, platform, region, int(limit), mode, slots, "--text" in options)

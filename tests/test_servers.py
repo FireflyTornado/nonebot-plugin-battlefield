@@ -32,10 +32,12 @@ SUMMARY = {
     "maxPlayers": 64,
     "inQue": 0,
     "official": False,
+    "url": "https://eaassets-a.akamaihd.net/battlelog/map.png",
 }
 DETAIL = {
     **SUMMARY,
     "maxPlayerAmount": 64,
+    "currentMapImage": "https://eaassets-a.akamaihd.net/battlelog/map-detail.png",
     "inQueue": 0,
     "favorites": "0",
     "description": "Test\n[CQ:at,qq=10]",
@@ -143,6 +145,8 @@ class ServerParserTests(unittest.TestCase):
         )
         self.assertEqual((second.players, second.capacity), (47, 64))
         self.assertEqual((second.queue, second.official, second.map_name), (None, None, None))
+        self.assertEqual(first.map_image_url, SUMMARY["url"])
+        self.assertIsNone(second.map_image_url)
         reply = format_server_result(search, ServerSearch("Example"))
         self.assertLess(reply.index("Example Server"), reply.index("Next"))
         self.assertIn(f"GameID {GAME_ID}", reply)
@@ -162,6 +166,7 @@ class ServerParserTests(unittest.TestCase):
         result = parse_server_result("server", DETAIL, GAME_PARAMS)
         self.assertEqual(result.server_id, SERVER_ID)
         self.assertEqual(result.server.game_id, GAME_ID)
+        self.assertEqual(result.server.map_image_url, DETAIL["currentMapImage"])
         self.assertEqual(result.favorites, 0)
         detail = format_server_result(result, ServerQuery(GAME_ID))
         self.assertIn(f"GameID {GAME_ID}\nServerID {SERVER_ID}", detail)

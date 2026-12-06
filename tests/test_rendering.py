@@ -1,0 +1,303 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from dataclasses import replace
+from datetime import UTC, datetime
+from io import BytesIO
+from pathlib import Path
+from threading import Event
+from unittest.mock import AsyncMock
+
+import httpx
+from PIL import Image
+
+from nonebot_plugin_battlefield.bf1_aggregate import parse_aggregate
+from nonebot_plugin_battlefield.bf1_details import ClassStats, DetailStats
+from nonebot_plugin_battlefield.commands import EquipmentGrid, InvalidQuery, parse_command
+from nonebot_plugin_battlefield.config import Config
+from nonebot_plugin_battlefield.rendering.assets import (
+    MAX_DOWNLOAD,
+    RESOURCES,
+    AssetManager,
+    DiskCache,
+    approved_url,
+    asset_filename,
+    decode_image,
+)
+from nonebot_plugin_battlefield.rendering.cards import Cards
+from nonebot_plugin_battlefield.rendering.layout import Box, Fonts, Text
+from nonebot_plugin_battlefield.rendering.models import (
+    INFANTRY,
+    PLOT_HEIGHT,
+    class_list,
+    player_card,
+)
+from nonebot_plugin_battlefield.rendering.pillow import PillowRenderer
+from nonebot_plugin_battlefield.rendering.service import ImageService
+
+FIXTURE = Path(__file__).with_name("fixtures") / "bf1" / "all.json"
+TIME = datetime(2026, 12, 6, 0, 0, tzinfo=UTC)
+HOST = "cdn.gametools.network"
+IMAGE_URL = f"https://{HOST}/classes/bf1/white/Assault.png"
+PUBLIC_TEST_IP = "1.1.1.1"
+
+
+def png(size=(20, 20)) -> bytes:
+    with Image.new("RGBA", size, "#ddc6aa") as image, BytesIO() as result:
+        image.save(result, "PNG")
+        return result.getvalue()
+
+
+def aggregate():
+    return parse_aggregate(json.loads(FIXTURE.read_bytes()), platform="pc", queried_at=TIME)
+
+
+def text_labels(tree):
+    if isinstance(tree, Text):
+        yield from tree.lines
+    if isinstance(tree, Box):
+        for child in tree.children:
+            yield from text_labels(child)
+
+
+class CardTests(unittest.TestCase):
+    def test_layout_options_and_text_compatibility(self):
+        for command, expected in (
+            ("武器 AuditPlayer", EquipmentGrid()),
+            ("weapons #42 --limit 19", EquipmentGrid(10, 2, 19)),
+            ("vehicles --rows 2 --cols 3 --limit 20", EquipmentGrid(2, 3, 20)),
+            ("weapons --cols 1 --rows 4", EquipmentGrid(4, 1)),
+        ):
+            self.assertEqual(parse_command(command).grid, expected)
+        self.assertEqual(parse_command("weapons --rows 10 --cols 3").grid.capacity, 20)
+        self.assertEqual(parse_command("weapons --rows 2 --cols 3 --limit 20").grid.capacity, 6)
+        self.assertEqual(parse_command("weapons --text").limit, 5)
+        self.assertEqual(parse_command("weapons --limit 10 --text").limit, 10)
+        self.assertEqual(parse_command("weapons", image=False).limit, 5)
+        self.assertEqual(
+            parse_command('weapons AuditPlayer --text --name "SMLE MKIII"').equipment_name,
+            "SMLE MKIII",
+        )
+        self.assertTrue(parse_command("战绩 #42 --text").text)
+        self.assertTrue(parse_command('服务器 "Anime Server" --text --limit 10').text)
+        self.assertTrue(parse_command("服务器详情 12345 --text --settings").text)
+        for invalid in (
+            "weapons --rows 0",
+            "vehicles --cols 4",
+            "weapons --rows 11",
+            "vehicles --limit 21",
+            "weapons --text --limit 11",
+            "vehicles --rows 2 --text",
+            "weapons --limit 5 --name SMLE",
+            "weapons --cols 2 --cols 1",
+            "stats --text --text",
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(InvalidQuery):
+                parse_command(invalid)
+
+    def test_card_footer_and_partial_aggregate(self):
+        snapshot = aggregate()
+        card = player_card(replace(snapshot, vehicles=replace(snapshot.vehicles, data=None)))
+        fonts = Fonts(RESOURCES / "NotoSansSC.ttf")
+        tree = Cards(fonts, {}).compose(card)
+        labels = tuple(text_labels(tree))
+        self.assertIn("数据暂不可用", labels)
+        self.assertEqual(
+            tuple(text_labels(tree.children[1].children[-1])),
+            ("请求时间 2026-12-06 00:00:00+00:00",),
+        )
+        image = PillowRenderer()(card, {"banner": b"invalid", "avatar": png()})
+        with Image.open(BytesIO(image)) as result:
+            self.assertEqual(result.width, 1200)
+            result.verify()
+
+    def test_equipment_matching_ranking_and_large_counts(self):
+        snapshot = aggregate()
+        weapons = snapshot.weapons.data
+        rows = weapons.entries
+        unusual = replace(rows[0], name="装备超长名称 Automatico" * 9, kills=2**63 - 1)
+        duplicate = replace(weapons, entries=(rows[0], rows[0], *rows[1:]))
+        self.assertIsNone(player_card(duplicate, name=rows[0].name))
+        self.assertIsNone(player_card(weapons, name="no equipment"))
+        self.assertTrue(player_card(weapons, name=rows[0].name).body.detail)
+        card = player_card(
+            replace(weapons, entries=(unusual, *rows[1:])), grid=EquipmentGrid(10, 3)
+        )
+        self.assertEqual(card.body.entries[0], unusual)
+        self.assertEqual(len(card.body.entries), 20)
+        self.assertLessEqual(len(card.media()), 22)
+        labels = tuple(text_labels(Cards(Fonts(RESOURCES / "NotoSansSC.ttf"), {}).compose(card)))
+        result = " ".join(labels)
+        self.assertIn("★ 92,233,720,368,547,758", result)
+
+    def test_classes_extreme_zero_and_missing(self):
+        rows = tuple(
+            ClassStats(name, 0, i, 0, 0) for name, i in zip(INFANTRY, (0, 0, 0, 100), strict=True)
+        )
+        result = DetailStats("classes", "AuditPlayer", rows, "pc", TIME)
+        chart = class_list(result)
+        self.assertEqual(list(chart.heights.values()), [0, 0, 0, PLOT_HEIGHT])
+        card = player_card(result)
+        labels = tuple(text_labels(Cards(Fonts(RESOURCES / "NotoSansSC.ttf"), {}).compose(card)))
+        self.assertIn("100.0%", labels)
+        self.assertIn("0.0%", labels)
+        self.assertFalse(any("为分母" in label for label in labels))
+        for modified in (
+            rows[:-1],
+            (*rows, rows[0]),
+            tuple(replace(row, seconds_played=0) for row in rows),
+            tuple(replace(row, seconds_played=None) for row in rows),
+        ):
+            broken = class_list(replace(result, entries=modified))
+            self.assertIsNone(broken.shares)
+            self.assertEqual(broken.heights, {})
+
+
+class AssetTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.content = png()
+
+    def manager(self, handler, resolver=None, **kwargs):
+        config = Config(
+            battlefield_remote_images=True,
+            battlefield_image_cache_dir=self.directory / "cache",
+            **kwargs,
+        )
+        assets = AssetManager(
+            config,
+            transport=httpx.MockTransport(handler),
+            resolver=resolver or AsyncMock(return_value=PUBLIC_TEST_IP),
+        )
+        self.addAsyncCleanup(assets.aclose)
+        return assets
+
+    async def test_coalescing_disk_hit_corruption_and_shutdown(self):
+        started, gate = asyncio.Event(), asyncio.Event()
+        requests = []
+
+        async def handler(request):
+            self.assertEqual(request.url.host, PUBLIC_TEST_IP)
+            self.assertEqual(request.headers["host"], HOST)
+            self.assertEqual(request.extensions["sni_hostname"], HOST)
+            requests.append(request)
+            started.set()
+            await gate.wait()
+            return httpx.Response(200, content=self.content)
+
+        assets = self.manager(handler)
+        jobs = [asyncio.create_task(assets.resolve((IMAGE_URL,))) for _ in range(6)]
+        await asyncio.wait_for(started.wait(), 3)
+        jobs[0].cancel()
+        gate.set()
+        await asyncio.gather(*jobs, return_exceptions=True)
+        self.assertEqual(len(requests), 1)
+        path = assets.cache.directory / asset_filename(IMAGE_URL)
+        self.assertEqual(path.read_bytes(), self.content)
+        self.assertEqual((await assets.resolve((IMAGE_URL,)))[IMAGE_URL], self.content)
+        self.assertEqual(len(requests), 1)
+        path.write_bytes(b"corrupt")
+        self.assertEqual((await assets.resolve((IMAGE_URL,)))[IMAGE_URL], self.content)
+        self.assertEqual(len(requests), 2)
+        await assets.aclose()
+        self.assertTrue(assets.http.is_closed)
+
+    async def test_refuses_redirects_bad_format_and_excessive_size(self):
+        seen = []
+        replies = {
+            "redirect": httpx.Response(302, headers={"location": "https://example.test"}),
+            "type": httpx.Response(200, content=b"<html>unknown</html>"),
+            "size": httpx.Response(200, headers={"content-length": str(MAX_DOWNLOAD + 1)}),
+            "pixels": httpx.Response(200, content=png((4100, 1))),
+        }
+
+        def handler(request):
+            key = request.url.path.removeprefix("/")
+            seen.append(key)
+            return replies[key]
+
+        assets = self.manager(handler)
+        keys = tuple(f"https://{HOST}/{key}" for key in replies)
+        self.assertEqual(await assets.resolve(keys), {})
+        self.assertCountEqual(seen, replies.keys())
+        self.assertEqual(await assets.resolve(keys), {})
+        self.assertEqual(len(seen), len(keys))
+
+    async def test_origin_rules_and_local_precedence(self):
+        for url in (
+            "http://cdn.gametools.network/a",
+            "https://cdn.gametools.network.example.test/a",
+            "https://cdn.gametools.network:444/a",
+            "https://cdn.gametools.network@127.0.0.1/a",
+            "https://127.0.0.1/a",
+            "https://cdn.gametools.network/a#fragment",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(approved_url(url))
+        self.assertIsNotNone(approved_url(IMAGE_URL))
+        handler = AsyncMock()
+        resolver = AsyncMock(return_value="192.0.2.1")
+        assets = self.manager(handler, resolver, battlefield_image_assets_dir=self.directory)
+        self.assertEqual(await assets.resolve((IMAGE_URL,)), {})
+        handler.assert_not_called()
+        (self.directory / asset_filename(IMAGE_URL)).write_bytes(self.content)
+        self.assertEqual(await assets.resolve((IMAGE_URL,)), {IMAGE_URL: self.content})
+        handler.assert_not_called()
+        resolver.assert_awaited_once()
+
+    def test_disk_capacity_and_atomic_outputs(self):
+        cache = DiskCache(self.directory / "bounded", len(self.content) * 2)
+        for i in range(6):
+            cache.store(str(i), self.content)
+        paths = tuple(cache.directory.iterdir())
+        self.assertEqual(len(paths), 2)
+        self.assertTrue(all(path.suffix == ".img" for path in paths))
+        self.assertEqual(cache.read("5"), self.content)
+        self.assertIsNone(cache.read("0"))
+        with self.assertRaises(ValueError):
+            decode_image(png((2060, 2060)))
+
+
+class RenderServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_timeout_and_cancellation_preserve_running_slot(self):
+        means = Config(
+            battlefield_render_timeout=0.15,
+            battlefield_render_workers=1,
+            battlefield_render_waiting=1,
+        )
+        entered, gate = Event(), Event()
+        calls = []
+
+        def render(*args):
+            calls.append(args)
+            entered.set()
+            gate.wait(5)
+            return b"rendered"
+
+        service = ImageService(means, renderer=render)
+        self.addAsyncCleanup(service.aclose)
+        self.addCleanup(gate.set)
+        card = player_card(aggregate())
+        active = asyncio.create_task(service.image(card))
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            queued = asyncio.create_task(service.image(card))
+            await asyncio.sleep(0)
+            self.assertEqual(service.pending, 2)
+            self.assertIsNone(await service.image(card))
+            queued.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await queued
+            self.assertIsNone(await active)
+            self.assertEqual(service.pending, 1)
+            self.assertEqual(len(calls), 1)
+            closing = asyncio.create_task(service.aclose())
+            await asyncio.sleep(0)
+            self.assertFalse(closing.done())
+            self.assertIsNone(await service.image(card))
+        finally:
+            gate.set()
+        await closing
+        self.assertEqual(service.pending, 0)
+        self.assertTrue(service.assets.http.is_closed)

@@ -2,7 +2,7 @@ import asyncio
 import re
 import sqlite3
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from time import monotonic
@@ -14,9 +14,11 @@ from .bf1_aggregate import BF1Aggregate, SectionState, parse_aggregate
 from .bf1_details import DetailKind, DetailStats, parse_details
 from .bf1_servers import (
     SERVER_ENDPOINTS,
+    ServerDetails,
     ServerKind,
     ServerRequest,
     ServerResult,
+    ServerResults,
     parse_server_result,
     server_request,
 )
@@ -227,6 +229,8 @@ class BF1Service:
         result: Result
         if kind in ("servers", "server", "status"):
             result = parse_server_result(kind, data, params)
+            if isinstance(result, (ServerResults, ServerDetails)):
+                result = replace(result, queried_at=datetime.now(UTC))
             fetched_at = monotonic()
             ttl = self.status_ttl if kind == "status" else self.server_ttl
         else:
