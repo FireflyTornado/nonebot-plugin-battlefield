@@ -8,6 +8,9 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 .mypy_cache/
+.cache/
+.tox/
+.nox/
 .coverage
 .coverage.*
 htmlcov/
@@ -15,10 +18,19 @@ htmlcov/
 *.egg-info/
 build/
 dist/
-/*.whl
-/*.tar.gz
+wheelhouse/
+*.whl
+*.tar.gz
+
+# Keep host data, raw captures, render previews and local checks out of Git.
 data/
-*.sqlite3*
+*.sqlite*
+*.db
+*.db-*
+*.tmp
+*.bak
+/tmp/
+/temp/
 /experiments/
 /docs/
 /tools/

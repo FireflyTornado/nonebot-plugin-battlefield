@@ -1,6 +1,6 @@
 # nonebot-plugin-battlefield
 
-为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0.dev3` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
+为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0` 默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
 
 ## 指令
 
@@ -75,11 +75,11 @@ EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTool
 
 ## 安装和加载
 
-需要 Python 3.11 或更新版本。在宿主 Bot 所用的环境安装本仓库源码或已构建的 Wheel。
+需要 Python 3.11 或更新版本。在宿主 Bot 所用的环境安装本仓库源码或已构建的 Wheel。插件直接运行依赖为 NoneBot2、OneBot V11 适配器、HTTPX、Pydantic、Pillow 和 OpenCC。构建与 lint 工具位于开发依赖组。
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev3-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.4.0-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -96,7 +96,7 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 
 ## 配置
 
-0.3.0 的配置项继续有效。可通过宿主 `.env` 或进程环境变量设置。示例见 [.env.example](.env.example)。
+现有配置项继续有效。可通过宿主 `.env` 或进程环境变量设置。将实际配置、SQLite 绑定、缓存、授权素材及自定义译名保存在宿主环境，仓库内的本地数据可集中放在被忽略的 `data/` 下。示例见 [.env.example](.env.example)。
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -126,12 +126,13 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 使用已安装的 OpenCC 命令行，在 Bot 运行环境以外生成 JSON。Windows 上可在单独环境安装官方 Python `OpenCC` 后将 `--opencc opencc` 改为 `--opencc-python`。
 
 ```sh
+mkdir -p data/battlefield/names
 python scripts/prepare_bf1_catalog.py \
-  --pair en-player.json zh-tw-player.json \
-  --pair en-second-player.json zh-tw-second-player.json \
-  --map-pair en-servers.json zh-tw-servers.json \
+  --pair data/battlefield/names/en-player.json data/battlefield/names/zh-tw-player.json \
+  --pair data/battlefield/names/en-second-player.json data/battlefield/names/zh-tw-second-player.json \
+  --map-pair data/battlefield/names/en-servers.json data/battlefield/names/zh-tw-servers.json \
   --source '填写快照来源及允许本地处理的依据' \
-  --opencc opencc --output bf1-local-v1.json --report coverage.json
+  --opencc opencc --output data/battlefield/names/bf1-local-v1.json --report data/battlefield/names/coverage.json
 ```
 
 有获准使用的完整清单时，可单独使用 `--reviewed verified.tsv --reviewed-source '填写清单来源及使用依据'`，也可与双语快照合用补齐缺项。TSV 表头依次为 `group`、`id`、`en`、`zh_tw`，列之间用制表符。`group` 为 `weapons`（包含武器变体、配备、近战及投掷物）、`vehicles`（包含固定武器）、`classes`、`modes`、`maps` 或 `categories`。每行填写该组唯一的装备或数据源标识，以及核实的英文、繁体名称。输出为新文件，覆盖率按实际观察条目计算，单独列出未匹配及仅人工核对的名称。
@@ -160,7 +161,12 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 
 支持 `lang` 的接口默认请求 `zh-tw`。图片和文字使用同一译名流程，优先查内置已审核词条和运营者词表，再用 OpenCC `tw2s` 处理繁中游戏字段。玩家 EAID、服务器名称与描述保持原始内容。装备模型保留原始名称与标识。简繁转换产生同名时，精确查询继续报告歧义。英文全名在繁中结果无匹配时按同一平台、同一 Persona ID 查询 GameTools 英文数据。若稳定装备 ID 或两边均唯一的已知 CDN 图片能确认对应型号，则展示原繁中快照的统计，否则展示该英文快照中的完整目标行。共享图片不用于区分变体。
 
-GameTools 可按经核实的 `#PersonaID` 查询，已有 Persona ID 的绑定会沿用该标识。样本中部分改名后的 EAID 未被 GameTools 索引，Burton LMR 的部分型号也缺上游行。此版本继续使用 GameTools；社区 bf-manager 的身份与武器接口仍需确认持续调用条件，未用于线上查询。已生成的译名表可翻译有记录的装备。 [GameTools ReDoc](https://api.gametools.network/redoc) · [bf-manager 的 Tenko 客户端](https://pypi.org/project/tenko-plugin-bf1/0.1.22/)
+### 已知上游数据限制
+
+- **改名后的 EAID。** PC 验收样本曾出现新 EAID 返回 404、旧 EAID 仍能查到同一玩家的情况。已绑定并核实 Persona ID 的账号继续按该平台标识查询，也可直接使用 `#PersonaID`。身份无法核实时会提示查询失败，避免把其他玩家的数据挂到绑定上。
+- **Burton LMR 缺行。** 部分 PC 样本的 `/bf1/all/` 与 `/bf1/weapons/` 原始响应同时缺少 Burton LMR Trench 和 Optical。缺行表示当前数据源未提供该记录。译名表用于名称映射，战绩继续以 GameTools 实际返回的行和字段为准。
+- **名称与图像覆盖。** `zh-tw` 的部分条目仍返回英文。多个装备变体可能共用同一图片，名称也可能重复。无法唯一匹配时使用已验证的独立结果或提示歧义；已知错图会按缺图处理。
+- **载具分类与在线统计。** 载具分类汇总依赖同一 PC 响应中的 44 项核对清单，清单缺项或重复时可改查单个型号。在线统计来自 GameTools 的平台采样，可用的地区及总计取决于响应。 [GameTools API](https://api.gametools.network/redoc)
 
 ### 服务器接口及统计口径
 
@@ -186,7 +192,7 @@ GameTools 可按经核实的 `#PersonaID` 查询，已有 Persona ID 的绑定�
 
 ## 部署与回退
 
-本地测试 Wheel 为 `0.4.0.dev3`。安装时让 pip 解析新增的 OpenCC 依赖。dev2 与 dev3 沿用同一份绑定数据库及显式宿主配置。Ubuntu 24.04、OneBot 和真实 QQ 的验收步骤，以及 dev2 回退方法见 [部署说明](DEPLOYMENT.md)。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+`0.4.0` 沿用 dev2 和 dev3 的 SQLite v2 绑定库及显式配置。从较早版本升级时，让 pip 安装或校验 OpenCC 依赖。Ubuntu 24.04 部署、OneBot 配置、验证与回退步骤见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 本地检查与打包
 
@@ -202,4 +208,4 @@ python -m unittest discover -v
 python -m build
 ```
 
-`python -m build --wheel` 在 `dist/` 生成阶段测试 Wheel。构建包含正式源码、内置译名索引及五个随附资源。回归测试和脱敏 fixture 在源码仓库运行。
+`python -m build --wheel` 在 `dist/` 生成 Wheel。构建包含正式源码、内置译名索引及五个随附资源。回归测试和脱敏 fixture 在源码仓库运行。原始 GameTools 响应、扩展词表、素材副本、评审图和本地虚拟环境保存在 `data/`、`experiments/` 或其他已忽略的目录中。

@@ -6,6 +6,9 @@ prune experiments
 prune scripts
 prune tests
 prune tools
-global-exclude .env .env.* *.sqlite3* *.py[cod] *.log
+prune tmp
+prune temp
+prune wheelhouse
+global-exclude .env .env.* *.sqlite* *.db *.db-* *.py[cod] *.log *.tmp *.bak *.whl *.tar.gz
 include .env.example
 include CHANGELOG.md DEPLOYMENT.md
