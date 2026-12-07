@@ -70,14 +70,15 @@ class VehicleCategoryTests(unittest.TestCase):
             with self.subTest(platform=changed.platform, count=len(changed.entries)):
                 self.assertIsNone(summarize_vehicles(changed))
 
-    def test_commands_keep_model_lookup_and_support_text_and_grid(self):
+    def test_commands_keep_model_lookup_and_support_text_and_count(self):
         self.assertFalse(parse_command('vehicles --name "Model A"').by_category)
         self.assertTrue(parse_command("vehicles --by-category --text").by_category)
-        self.assertEqual(parse_command("vehicles --by-category --rows 2").grid.rows, 2)
+        self.assertEqual(parse_command("vehicles --by-category --limit 2").limit, 2)
         for command in (
             "weapons --by-category",
             "vehicles --by-category --by-category",
             "vehicles --by-category --name Model",
+            "vehicles --by-category --rows 2",
         ):
             with self.subTest(command=command), self.assertRaises(InvalidQuery):
                 parse_command(command)

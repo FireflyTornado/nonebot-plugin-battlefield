@@ -8,3 +8,4 @@ prune tests
 prune tools
 global-exclude .env .env.* *.sqlite3* *.py[cod] *.log
 include .env.example
+include CHANGELOG.md DEPLOYMENT.md

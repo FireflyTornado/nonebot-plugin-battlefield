@@ -14,10 +14,9 @@ from ..server_formatting import (
     REGION_NAMES,
     SETTING_NAMES,
 )
-from .layout import THEME, Box, Fonts, Node, Picture, Text, column_widths
+from .layout import COMMUNITY, COMMUNITY_LIST, THEME, Box, Fonts, Node, Picture, Text, column_widths
 from .models import (
     INFANTRY,
-    OTHER_CLASSES,
     PLOT_HEIGHT,
     Card,
     Career,
@@ -125,20 +124,23 @@ class Cards:
 
     def compose(self, card: Card) -> Box:
         body = card.body
+        if isinstance(body, (Career, EquipmentList)):
+            self.theme = COMMUNITY
+        elif isinstance(body, ClassList):
+            self.theme = THEME
+        else:
+            self.theme = COMMUNITY_LIST
+        self.inner = self.theme.width - 2 * self.theme.gutter
         if isinstance(body, SearchCard):
             return self.server_search(body)
         if isinstance(body, ServerCard):
             return self.server_detail(body)
         if card.identity is None:
             raise ValueError("player card requires identity")
-        if isinstance(body, Career):
-            title, blocks = "综合战绩", (self.career_columns(body),)
-        elif isinstance(body, EquipmentList):
-            item = "武器" if body.kind == "weapons" else "载具"
-            title = f"单件{item}" if body.detail else f"{item}战绩"
-            blocks = self.equipment_grid(body)
-        elif isinstance(body, ClassList):
-            title, blocks = "兵种战绩", (self.class_chart(body), self.other_classes(body.entries))
+        if isinstance(body, (Career, EquipmentList)):
+            return self.community_card(card.identity, body)
+        if isinstance(body, ClassList):
+            title, blocks = "兵种战绩", (self.class_chart(body),)
         else:
             title, blocks = "游戏模式战绩", (self.modes(body),)
         return self.build_card(
@@ -197,9 +199,6 @@ class Cards:
             texture=self.theme.banner if self.theme.banner in self.images else None,
         )
 
-    def caption(self, title, width):
-        return Box(width, (self.text(title, width, 30, bold=True), self.line(width)), gap=7)
-
     def notice(self, text, width):
         return Box(
             width,
@@ -239,248 +238,210 @@ class Cards:
             lines.append(Box(width, tuple(cells), axis="row", gap=gap, align_start=True))
         return Box(width, tuple(lines), gap=8)
 
-    def career(self, stats, width):
-        inner = width - 34
-        groups = (
-            self.metrics(
-                (("击杀", value(stats.kills)), ("死亡", value(stats.deaths))), inner, large=True
-            ),
-            self.metrics(
-                (
-                    ("K/D", value(stats.kd, places=2)),
-                    ("KPM", value(stats.kpm, places=2)),
-                    ("SPM", value(stats.spm, places=2)),
-                    ("胜率", value(stats.win_percent, places=2, suffix="%")),
-                    ("命中率", value(stats.accuracy_percent, places=2, suffix="%")),
-                    ("爆头率", value(stats.headshot_percent, places=2, suffix="%")),
-                    ("最佳兵种", display_name("classes", stats.best_class)),
-                    ("技巧值", value(stats.skill, places=2)),
-                ),
-                inner,
-            ),
-            self.metrics(
-                (
-                    ("最高连杀", value(stats.highest_kill_streak)),
-                    ("最远爆头", value(stats.longest_headshot_m, places=2, suffix=" m")),
-                    ("夺取狗牌", value(stats.dogtags_taken)),
-                    ("救援", value(stats.revives)),
-                    ("维修", value(stats.repairs)),
-                ),
-                inner,
-            ),
-        )
-        shown = [group for group in groups if group.children]
-        panel = []
-        for group in shown:
-            if panel:
-                panel.append(self.line(inner))
-            panel.append(group)
-        content = Box(
+    def community_text(
+        self, text, width, size, *, bold=False, color=None, align="left", lines=1, fit=False
+    ):
+        text = text if text is not None else "—"
+        if fit:
+            while size > 8 and self.fonts.get(size, bold).getlength(text) > width - 4:
+                size -= 1
+        wrapped = list(self.fonts.lines(text, width, size, bold, lines))
+        for index in range(1, len(wrapped)):
+            previous, row = wrapped[index - 1], wrapped[index]
+            if row and row[0] in "）】，。、！？" and len(previous) > 1:
+                shifted = previous[-1] + row
+                if self.fonts.get(size, bold).getlength(shifted) <= width - 4:
+                    wrapped[index - 1], wrapped[index] = previous[:-1], shifted
+        return Text(
             width,
-            tuple(panel),
-            padding=(15, 17, 19, 17),
-            gap=14,
-            color=self.theme.surface,
-            radius=16,
+            tuple(wrapped),
+            size,
+            math.ceil(size * 1.36),
+            color or self.theme.text,
+            bold,
+            align,
         )
-        return Box(width, (self.caption("基础战绩", width), content), gap=12)
 
-    def equipment_art(self, entry, width, height):
-        key = equipment_image(entry)
-        if key in self.images:
-            return Picture(width, height, key, 0, "contain")
-        message = self.text("暂无同款图片", width, 19, color=self.theme.muted, align="center")
+    def community_identity(self, identity: Identity) -> Box:
+        width = self.theme.width
+        avatar = identity.avatar_url if identity.avatar_url in self.images else "avatar"
+        image = self.image(avatar, 100, 100, radius=8)
+        metadata = "  ·  ".join(
+            part
+            for part in (
+                f"等级 {identity.rank}" if identity.rank is not None else None,
+                runtime(identity.seconds_played),
+                identity.platform.upper() if identity.platform and identity.rank is None else None,
+            )
+            if part
+        )
         return Box(
-            width, (message,), padding=((height - message.height) // 2, 0, 0, 0), min_height=height
+            width,
+            (
+                Box(width, (image,), padding=(0, 0, 0, (width - image.width) // 2)),
+                self.community_text(
+                    identity.player_name or "玩家", width, 32, bold=True, align="center", lines=2
+                ),
+                self.community_text(metadata, width, 16, align="center"),
+            ),
+            texture="banner" if "banner" in self.images else None,
+            padding=(35, 0, 26, 0),
+            gap=6,
         )
 
-    def equipment_metrics(self, entry, brief=False):
-        kpm = ("KPM", value(entry.kpm, places=2))
+    def community_metrics(self, items, width, columns):
+        gap = 9 if columns == 5 else 6
+        widths = column_widths(width, columns, gap)
+        rows = []
+        for first in range(0, len(items), columns):
+            cells = tuple(
+                Box(
+                    cell,
+                    (
+                        self.community_text(label, cell, 14, color=self.theme.gold, fit=True),
+                        self.community_text(reading, cell, 23, bold=True, fit=True),
+                    ),
+                )
+                for (label, reading), cell in zip(
+                    items[first : first + columns], widths, strict=False
+                )
+            )
+            rows.append(Box(width, cells, axis="row", gap=gap, align_start=True))
+        return Box(width, tuple(rows), gap=gap)
+
+    def community_career(self, stats):
+        w = self.inner
+        figures = (
+            ("击杀", value(stats.kills)),
+            ("死亡", value(stats.deaths)),
+            ("K/D", value(stats.kd, places=2)),
+            ("KPM", value(stats.kpm, places=2)),
+            ("SPM", value(stats.spm, places=2)),
+            ("胜率", value(stats.win_percent, places=2, suffix="%")),
+            ("命中率", value(stats.accuracy_percent, places=2, suffix="%")),
+            ("爆头率", value(stats.headshot_percent, places=2, suffix="%")),
+            ("最佳兵种", display_name("classes", stats.best_class)),
+            ("技巧值", value(stats.skill, places=2)),
+            ("最高连杀", value(stats.highest_kill_streak)),
+            ("最远爆头", value(stats.longest_headshot_m, places=2, suffix=" m")),
+            ("夺取狗牌", value(stats.dogtags_taken)),
+            ("救援", value(stats.revives)),
+            ("维修", value(stats.repairs)),
+        )
+        return Box(
+            w,
+            (self.community_metrics(figures, w - 26, 5),),
+            color=self.theme.surface,
+            radius=8,
+            padding=(13, 13, 13, 13),
+        )
+
+    def equipment_metrics(self, entry):
+        core = (("击杀", value(entry.kills)), ("KPM", value(entry.kpm, places=2)))
         duration = ("使用时长", runtime(entry.seconds_played))
         if isinstance(entry, WeaponStats):
-            accuracy = ("命中率", value(entry.accuracy_percent, places=2, suffix="%"))
-            if brief:
-                return (kpm, accuracy, duration)
-            return (
-                ("击杀", value(entry.kills)),
-                kpm,
-                accuracy,
+            return core + (
+                ("命中率", value(entry.accuracy_percent, places=2, suffix="%")),
                 ("爆头率", value(entry.headshot_percent, places=2, suffix="%")),
                 ("每击杀命中", value(entry.hits_per_kill, places=2)),
                 duration,
             )
-        destroyed = ("摧毁载具", value(entry.destroyed))
-        return (
-            (kpm, destroyed, duration)
-            if brief
-            else (
-                ("击杀", value(entry.kills)),
-                kpm,
-                destroyed,
-                duration,
-            )
-        )
+        return core + (("摧毁载具", value(entry.destroyed)), duration)
 
-    def equipment_tile(self, entry, kind, width, *, brief=False, detail=False):
-        inner = width - 28
-        display = display_name(kind, entry.name)
-        artwork_width = min(inner, 520 if detail else 416)
-        artwork_height = 155 if detail else 75 if width < 400 else 88
-        artwork = self.equipment_art(entry, artwork_width, artwork_height)
-        art_panel = Box(
-            inner,
-            (artwork,),
-            padding=(1, 0, 1, (inner - artwork_width) // 2),
-            color=self.theme.inset,
-            radius=10,
-        )
-        font_size = 39 if detail else 25 if brief else 34
-        if width < 410 and not brief:
-            font_size = 29
-        stars = f"★ {entry.kills // 100:,}" if entry.kills is not None else None
-        star_size = 25 if brief else 28
-        star_width = max(54, math.ceil(self.fonts.get(star_size, True).getlength(stars or "")) + 6)
-        if stars and star_width <= inner // 3:
-            title = Box(
-                inner,
-                (
-                    self.text(display, inner - star_width - 10, font_size, bold=True, lines=3),
-                    self.fitted(stars, star_width, star_size, color=self.theme.gold, align="right"),
-                ),
-                axis="row",
-                gap=10,
-                align_start=True,
-            )
+    def equipment_row(self, entry, kind):
+        w, art_width = self.inner, 175
+        key = equipment_image(entry)
+        if key in self.images:
+            picture = Picture(art_width - 16, 64, key, fit="contain")
+            art = Box(art_width, (picture,), padding=(4, 8, 4, 8))
         else:
-            title = self.text(display, inner, font_size, bold=True, lines=3)
-            if stars:
-                title = Box(
-                    inner,
-                    (title, self.fitted(stars, inner, star_size, color=self.theme.gold)),
+            blank = "类别汇总" if getattr(entry, "is_category", False) else "暂无装备图"
+            caption = self.community_text(
+                blank, art_width, 15, color=self.theme.muted, align="center"
+            )
+            art = Box(
+                art_width, (caption,), padding=((72 - caption.height) // 2, 0, 0, 0), min_height=72
+            )
+        name = self.community_text(
+            display_name(kind, entry.name), art_width, 16, align="center", lines=12
+        )
+        caption = [art, name]
+        if entry.kills is not None:
+            caption.append(
+                self.community_text(
+                    f"★ {entry.kills // 100:,}",
+                    art_width,
+                    14,
+                    color=self.theme.gold,
+                    align="center",
+                    fit=True,
                 )
-        top = [art_panel, title]
-        if brief and entry.kills is not None:
-            top.append(self.fitted(f"击杀 {entry.kills:,}", inner, 27))
-        if detail:
-            category = display_name("categories", entry.category)
-            caption = " · ".join(
-                dict.fromkeys(part for part in (entry.name, category) if part and part != display)
             )
-            if caption:
-                top.append(self.text(caption, inner, 24, color=self.theme.muted, lines=2))
-            if stars:
-                top.append(self.text("★ 每 100 击杀计 1 星", inner, 23, color=self.theme.gold))
-        metrics = self.metrics(
-            self.equipment_metrics(entry, brief),
-            inner,
-            columns=3 if brief else 2,
-            equipment=not brief,
-        )
-        rows = [*top, self.line(inner), metrics]
-        if detail and isinstance(entry, WeaponStats):
-            extra = self.metrics(
-                (
-                    ("击发", value(entry.shots_fired)),
-                    ("命中", value(entry.shots_hit)),
-                    ("爆头击杀", value(entry.headshot_kills)),
-                ),
-                inner,
-                columns=3,
-            )
-            if extra.children:
-                rows.extend((self.line(inner), extra))
-        return Box(
-            width,
-            tuple(rows),
-            padding=(10, 14, 10, 14),
-            gap=5,
-            color=self.theme.surface,
-            radius=14,
-        )
+        left = Box(art_width, tuple(caption), gap=2)
+        reading = self.community_metrics(self.equipment_metrics(entry), w - 211, 3)
+        row = Box(w - 24, (left, reading), axis="row", gap=12)
+        return Box(w, (row,), color=self.theme.surface, radius=8, padding=(9, 12, 9, 12))
 
-    def summary_column(self, listing, kind, width):
-        item = "武器" if kind == "weapons" else "载具"
-        estimate = (
-            " · ★估算" if listing and any(row.kills is not None for row in listing.entries) else ""
-        )
-        children = [self.caption(f"{item}击杀前三{estimate}", width)]
+    def equipment_rows(self, listing: EquipmentList | None):
         if listing is None:
-            children.append(self.notice("数据暂不可用", width))
-        elif not listing.entries:
-            children.append(self.notice("暂无使用记录", width))
+            return self.notice("数据暂不可用", self.inner)
+        if not listing.entries:
+            return self.notice("暂无使用记录", self.inner)
+        rows = tuple(self.equipment_row(entry, listing.kind) for entry in listing.entries)
+        if listing.partial:
+            rows += (self.notice("部分装备记录暂不可用", self.inner),)
+        return Box(self.inner, rows, gap=8)
+
+    def community_card(self, identity: Identity, body: Career | EquipmentList) -> Box:
+        w = self.inner
+        if isinstance(body, Career):
+            title = "综合战绩"
+            groups = (
+                self.community_career(body.stats),
+                self.community_text("武器信息", w, 24, bold=True, align="center"),
+                self.equipment_rows(body.weapons),
+                self.community_text("载具信息", w, 24, bold=True, align="center"),
+                self.equipment_rows(body.vehicles),
+            )
         else:
-            children.extend(
-                self.equipment_tile(row, kind, width, brief=True) for row in listing.entries
-            )
-            if listing.partial:
-                children.append(self.notice("部分条目暂不可用", width))
-        return Box(width, tuple(children), gap=12)
-
-    def career_columns(self, body: Career) -> Box:
-        gap = 18
-        career_width = 326
-        left, right = column_widths(self.inner - career_width - gap, 2, gap)
-        return Box(
-            self.inner,
+            item = "武器" if body.kind == "weapons" else "载具"
+            if body.entries and getattr(body.entries[0], "is_category", False):
+                item = "载具类别"
+            title = f"{item}{'详情' if body.detail else '战绩'}"
+            groups = (self.equipment_rows(body),)
+        footer = "数据来源 GameTools"
+        if identity.queried_at is not None:
+            stamp = identity.queried_at.isoformat(sep=" ", timespec="seconds")
+            footer += f"  ·  请求时间 {stamp}"
+        content = Box(
+            self.theme.width,
             (
-                self.career(body.stats, career_width),
-                self.summary_column(body.weapons, "weapons", left),
-                self.summary_column(body.vehicles, "vehicles", right),
+                self.community_text(title, w, 27, bold=True, align="center"),
+                *groups,
+                self.community_text(footer, w, 15, color=self.theme.muted, align="center", lines=2),
             ),
-            axis="row",
-            gap=gap,
-            align_start=True,
+            padding=(10, self.theme.gutter, 17, self.theme.gutter),
+            gap=10,
+        )
+        return Box(
+            self.theme.width,
+            (self.community_identity(identity), content),
+            color=self.theme.background,
         )
 
-    def equipment_grid(self, body: EquipmentList) -> tuple[Node, ...]:
-        if body.detail:
-            return (self.equipment_tile(body.entries[0], body.kind, self.inner, detail=True),)
-        if not body.entries:
-            return (self.notice("暂无使用记录", self.inner),)
-        gap, cols = 15, body.grid.cols
-        sizes = column_widths(self.inner, cols, gap)
-        tiles = tuple(
-            self.equipment_tile(entry, body.kind, sizes[index % cols])
-            for index, entry in enumerate(body.entries)
-        )
-        rows = []
-        for start in range(0, len(tiles), cols):
-            group = tiles[start : start + cols]
-            height = max(tile.height for tile in group)
-            rows.append(
-                Box(
-                    self.inner,
-                    tuple(replace(tile, min_height=height) for tile in group),
-                    axis="row",
-                    gap=gap,
-                    align_start=True,
-                )
-            )
-        hint = " · 部分条目暂不可用" if body.partial else ""
-        estimate = (
-            "   ·   ★ 每 100 击杀计 1 星"
-            if any(row.kills is not None for row in body.entries)
-            else ""
-        )
-        title = "载具条目" if body.kind == "vehicles" else "击杀排行"
-        return (
-            self.caption(f"{title}   /   {len(tiles)} 项{estimate}{hint}", self.inner),
-            Box(self.inner, tuple(rows), gap=gap),
-        )
-
-    def class_label(self, name: str, entry: ClassStats | None, width: int, size: int = 27) -> Node:
+    def class_label(self, name: str, entry: ClassStats | None, width: int) -> Node:
         label = display_name("classes", name)
         if entry is not None and entry.image_url in self.images:
             return Box(
                 width,
                 (
                     Picture(24, 24, entry.image_url, fit="contain"),
-                    self.text(label, width - 33, size, bold=True),
+                    self.text(label, width - 33, 27, bold=True),
                 ),
                 axis="row",
                 gap=9,
             )
-        return self.text(label, width, size, bold=True, align="center")
+        return self.text(label, width, 27, bold=True, align="center")
 
     def class_chart(self, body: ClassList) -> Box:
         widths = column_widths(self.inner, 4, 0)
@@ -580,45 +541,6 @@ class Cards:
             children += (Picture(bar_width, height, source),)
         return Box(width, children, padding=(PLOT_HEIGHT - height, 0, 0, (width - bar_width) // 2))
 
-    def other_classes(self, entries: tuple[ClassStats, ...]) -> Box:
-        by_name = {entry.name: entry for entry in entries}
-        widths = column_widths(self.inner, 3, 14)
-        tiles = []
-        for name, width in zip(OTHER_CLASSES, widths, strict=True):
-            entry = by_name.get(name)
-            inner = width - 28
-            stats = (
-                self.metrics(
-                    (
-                        ("游玩时长", runtime(entry.seconds_played)),
-                        ("击杀", value(entry.kills)),
-                        ("KPM", value(entry.kpm, places=2)),
-                    ),
-                    inner,
-                    columns=3,
-                )
-                if entry
-                else self.text("暂无数据", inner, 22)
-            )
-            tiles.append(
-                Box(
-                    width,
-                    (self.class_label(name, entry, inner, size=23), stats),
-                    padding=(12, 14, 14, 14),
-                    gap=5,
-                    color=self.theme.surface,
-                    radius=12,
-                )
-            )
-        return Box(
-            self.inner,
-            (
-                self.caption("其他兵种", self.inner),
-                Box(self.inner, tuple(tiles), axis="row", gap=14, align_start=True),
-            ),
-            gap=10,
-        )
-
     def modes(self, body: ModeList) -> Box:
         w = self.inner
         rows = []
@@ -663,7 +585,7 @@ class Cards:
             for item in (
                 result.platform.upper(),
                 REGION_NAMES.get(request.region or "", request.region),
-                request.mode,
+                display_name("modes", request.mode),
                 request.slots,
                 f"{len(visible)} 条结果",
             )
@@ -690,7 +612,7 @@ class Cards:
                 item
                 for item in (
                     REGION_NAMES.get((server.region or "").casefold(), server.region),
-                    server.mode,
+                    display_name("modes", server.mode),
                 )
                 if item
             )
@@ -796,7 +718,7 @@ class Cards:
                         self.metrics(
                             (
                                 ("地图", display_name("maps", server.map_name)),
-                                ("模式", server.mode),
+                                ("模式", display_name("modes", server.mode)),
                                 (
                                     "地区",
                                     REGION_NAMES.get(

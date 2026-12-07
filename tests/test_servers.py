@@ -174,7 +174,7 @@ class ServerParserTests(unittest.TestCase):
         self.assertIn("描述 Test [CQ:at,qq=10]", detail)
         self.assertNotIn("BULLET DAMAGE", detail)
         rotation = format_server_result(result, ServerQuery(GAME_ID, view="rotation"))
-        self.assertIn("1. Amiens｜Conquest\n2. Suez", rotation)
+        self.assertIn("1. Amiens｜征服｜Conquest\n2. 苏伊士运河｜Suez", rotation)
         settings = format_server_result(result, ServerQuery(GAME_ID, view="settings"))
         self.assertIn("通用 · HUD on", settings)
         self.assertIn("倍率 · BULLET DAMAGE 2.0", settings)

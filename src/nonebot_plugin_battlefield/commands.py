@@ -67,24 +67,11 @@ SEARCH_USAGE = "用法 /bf1 servers <服务器关键词> [--region 地区] [--pl
 SERVER_USAGE = "用法 /bf1 server <GameID> [--platform 平台] [--rotation 或 --settings]。"
 STATUS_USAGE = "用法 /bf1 status [--platform pc|ps4|xboxone]。"
 EQUIPMENT_USAGE = '装备查询可加 --limit <1–10> 或 --name "完整装备名称"，每次只用一个选项。'
-IMAGE_EQUIPMENT_USAGE = '图片支持 --rows 1–10、--cols 1–3、--limit 1–20，或 --name "完整装备名称"。'
-MAX_IMAGE_EQUIPMENT = 20
 MAX_COMMAND_LENGTH = 400
 
 
 class InvalidQuery(ValueError):
     pass
-
-
-@dataclass(frozen=True, slots=True)
-class EquipmentGrid:
-    rows: int = 5
-    cols: int = 2
-    limit: int = MAX_IMAGE_EQUIPMENT
-
-    @property
-    def capacity(self) -> int:
-        return min(self.rows * self.cols, self.limit, MAX_IMAGE_EQUIPMENT)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,11 +81,10 @@ class QueryCommand:
     limit: int = MAX_OTHER_LIMIT
     equipment_name: str | None = None
     text: bool = False
-    grid: EquipmentGrid | None = None
     by_category: bool = False
 
 
-def parse_command(text: str | None, *, image: bool = True) -> QueryCommand | ServerRequest:
+def parse_command(text: str | None) -> QueryCommand | ServerRequest:
     if text is None or len(text) > MAX_COMMAND_LENGTH:
         raise InvalidQuery(USAGE)
     words = text.split(maxsplit=1)
@@ -147,43 +133,27 @@ def parse_command(text: str | None, *, image: bool = True) -> QueryCommand | Ser
             raise InvalidQuery(f"参数 {option} 只能填写一次。")
         if option == "--text" or (kind == "vehicles" and option == "--by-category"):
             options[option] = ""
-        elif option in {"--limit", "--name", "--rows", "--cols"}:
+        elif option in {"--limit", "--name"}:
             options[option] = next(tail, "")
         else:
-            usage = IMAGE_EQUIPMENT_USAGE if image and "--text" not in options else EQUIPMENT_USAGE
-            raise InvalidQuery(usage)
+            raise InvalidQuery(EQUIPMENT_USAGE)
     text_only = "--text" in options
     by_category = "--by-category" in options
-    image = image and not text_only
     if "--name" in options:
         if by_category:
             raise InvalidQuery("--name 用于具体型号，请去掉 --by-category 后查询。")
-        if options.keys() & {"--limit", "--rows", "--cols"}:
-            raise InvalidQuery(
-                "按完整名称查询与网格/数量参数冲突，每次只用一种查询方式（原用法每次只用一个选项）。"
-            )
+        if "--limit" in options:
+            raise InvalidQuery("按完整名称查询与数量参数冲突，每次只用一个选项。")
         name = label(options["--name"], MAX_EQUIPMENT_NAME)
         if name is None or name.startswith("--"):
             raise InvalidQuery("--name 需要有效的完整装备名称。")
         return QueryCommand(kind, player, equipment_name=name, text=text_only)
-    max_limit = MAX_IMAGE_EQUIPMENT if image else MAX_EQUIPMENT_LIMIT
-    limit = _bounded_option(options, "--limit", max_limit)
-    if not image:
-        if options.keys() & {"--rows", "--cols"}:
-            raise InvalidQuery("--rows 和 --cols 仅用于图片模式。")
-        return QueryCommand(
-            kind, player, limit or DEFAULT_EQUIPMENT_LIMIT, text=text_only, by_category=by_category
-        )
-    cols = _bounded_option(options, "--cols", 3)
-    rows = _bounded_option(options, "--rows", 10)
-    if limit is not None and cols is None and rows is None:
-        rows = (limit + 1) // 2
-    grid = EquipmentGrid(rows or 5, cols or 2, limit or MAX_IMAGE_EQUIPMENT)
+    limit = _bounded_option(options, "--limit", MAX_EQUIPMENT_LIMIT)
     return QueryCommand(
         kind,
         player,
-        min(limit or DEFAULT_EQUIPMENT_LIMIT, MAX_EQUIPMENT_LIMIT),
-        grid=grid,
+        limit or DEFAULT_EQUIPMENT_LIMIT,
+        text=text_only,
         by_category=by_category,
     )
 

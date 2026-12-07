@@ -84,7 +84,7 @@ class BF1ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_name.player_name, "DemoPlayer")
         self.assertEqual(by_name.win_percent, 51.84)
         self.assertIn("胜率 51.84%", format_stats(by_name, "pc"))
-        common = {"platform": "pc", "lang": "zh-cn", "format_values": "false"}
+        common = {"platform": "pc", "lang": "zh-tw", "format_values": "false"}
         self.assertEqual(dict(requests[0].url.params), common | {"name": "DemoPlayer"})
         self.assertEqual(dict(requests[1].url.params), common | {"playerid": "1234567890123"})
         self.assertEqual(requests[0].url.path, "/api/bf1/stats/")

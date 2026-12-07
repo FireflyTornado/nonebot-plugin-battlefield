@@ -1,6 +1,6 @@
 # nonebot-plugin-battlefield
 
-为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0.dev2` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
+为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0.dev3` 本地测试版默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
 
 ## 指令
 
@@ -11,8 +11,8 @@
 | `/bfme` | 查看当前绑定。 | |
 | `/bfhelp` | 查看指令和选项。 | |
 | `/bf1 stats [玩家]` | 图片展示基础战绩及击杀前三武器、载具。文字展示原基础战绩。 | `战绩` |
-| `/bf1 weapons [玩家]` | 武器战绩，图片默认 2 列 × 5 行，文字默认 5 项。 | `武器` |
-| `/bf1 vehicles [玩家]` | 载具战绩，图片默认 2 列 × 5 行，文字默认 5 项。 | `载具` |
+| `/bf1 weapons [玩家]` | 武器战绩，图片单列横排，图片和文字默认均显示 5 项。 | `武器` |
+| `/bf1 vehicles [玩家]` | 载具战绩，图片单列横排，图片和文字默认均显示 5 项。 | `载具` |
 | `/bf1 classes [玩家]` | 兵种战绩。 | `兵种` |
 | `/bf1 modes [玩家]` | 游戏模式战绩。 | `模式` |
 | `/bf1 servers <关键词>` | 搜索服务器，可按地区、平台、模式或空位筛选。 | `服务器` |
@@ -24,8 +24,8 @@
 ```text
 /bf1 stats
 /bf1 stats #794397421 --text
-/bf1 weapons ExampleEAID --limit 13
-/bf1 vehicles --rows 3 --cols 3 --limit 8
+/bf1 weapons ExampleEAID --limit 10
+/bf1 vehicles --limit 8
 /bf1 vehicles --by-category --text
 /bf1 weapons --name "SMLE MKIII"
 /bf1 vehicles ExampleEAID --name "Heavy Tank"
@@ -35,13 +35,13 @@
 
 `stats`、`weapons`、`vehicles`、`classes`、`modes`、`servers` 和 `server` 可加 `--text`，例如 `/bf1 server 11545730430276 --rotation --text`。
 
-武器和载具可使用 `--name "完整装备名称"` 或数量和网格选项，放在可选的玩家参数后。带空格的名称用英文单引号或双引号括住。名称可用上游英文、词表收录的简体或繁体写法。匹配忽略大小写和连续空白差异。多条匹配记录会列出最多三条候选。以 `--` 开头的 EAID 可用单独的 `--` 标记，例如 `/bf1 weapons -- --Example`。
+武器和载具可使用 `--name "完整装备名称"` 或 `--limit 1–10`，放在可选的玩家参数后。带空格的名称用英文单引号或双引号括住。名称可用完整英文、简体或繁体写法。匹配忽略大小写和连续空白差异。多条匹配记录会列出最多三条候选。以 `--` 开头的 EAID 可用单独的 `--` 标记，例如 `/bf1 weapons -- --Example`。
 
-`vehicles --by-category` 可按攻击机、轰炸机等类别汇总，与 `--text`、数量及网格参数兼容。汇总限 PC 上已核对的 44 个型号或固定武器，要求同一响应中清单完整、型号标识各出现一次。击杀、摧毁和使用秒数分别相加，某字段缺失时该项总数也缺失。KPM 由合计击杀和使用时间重算，勤务之星每 100 击杀计 1 星。摧毁量是当前类别各型号的统计之和，生涯摧毁量由基础战绩独立提供。使用 `vehicles --name "型号全名"` 可查看具体型号。
+`vehicles --by-category` 可按攻击机、轰炸机等类别汇总，与 `--text` 和 `--limit` 兼容。汇总限 PC 上已核对的 44 个型号或固定武器，要求同一响应中清单完整、型号标识各出现一次。击杀、摧毁和使用秒数分别相加，某字段缺失时该项总数也缺失。KPM 由合计击杀和使用时间重算。摧毁量是当前类别各型号的统计之和，生涯摧毁量由基础战绩独立提供。使用 `vehicles --name "型号全名"` 可查看具体型号。
 
-- 图片模式接受 `--rows 1–10`、`--cols 1–3`、`--limit 1–20`。仅指定 `--limit` 时保持两列并自动计算行数。显式指定行或列时，另一个维度沿用默认值，显示数量受网格容量、`--limit` 和 20 项总上限约束。
-- `--name` 查询独立单件详情，与 `--limit`、`--rows`、`--cols` 互斥。文字列表仅接受 `--limit 1–10`，默认 5 项。图片降级到文字时保留单件选择和显式数量意图，文字最多展示 10 件。
-- 图中的勤务星是击杀换算，每 100 击杀计 1 星，击杀未知时省略。兵种竖柱以四大步兵的时长总和为分母，飞行员、坦克兵和骑兵分别列出。分母为零或任一步兵时长缺失时省略比例。
+- 装备图片每行一件，按击杀数降序展示。`--limit` 默认为 5，最大为 10，对图片、文字和降级回复生效。
+- `--name` 查询单件详情，与 `--limit` 互斥。
+- 兵种图片展示四大步兵。竖柱以四大步兵的时长总和为分母，分母为零或任一步兵时长缺失时省略比例。文字查询仍列出飞行员、坦克兵和骑兵等现有记录。
 
 装备击杀数相同的条目并列，保持上游顺序，下一名次按实际占用的条数计算。截取上限时，并列条目也计入条数。缺少击杀数的有效条目排在零击杀条目之后，且无名次。兵种和模式按上游顺序各最多列 12 项。详细战绩消息最多 1,800 字符，受长度限制时会提示展示条数。
 
@@ -79,7 +79,7 @@ EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTool
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev2-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.4.0.dev3-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -104,7 +104,7 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_CONNECT_TIMEOUT` | `3` | 连接超时秒数，最长 60 秒，且受单次请求整体超时限制。 |
 | `BATTLEFIELD_REQUEST_TIMEOUT` | `8` | 单次 HTTP 尝试整体超时秒数，最长 60 秒，含读取响应。 |
 | `BATTLEFIELD_DEFAULT_PLATFORM` | `pc` | 接受 `pc`、`ps4`、`xboxone`。主机平台的游戏名称可能与 EAID 不同。 |
-| `BATTLEFIELD_DEFAULT_LANGUAGE` | `zh-cn` | GameTools 语言标签。装备和模式名称使用上游返回值，回复中的指标标签使用中文。 |
+| `BATTLEFIELD_DEFAULT_LANGUAGE` | `zh-tw` | GameTools 语言标签。显式配置继续生效。装备、模式与地图优先显示已审核译名，其余繁中用 OpenCC 转简体。 |
 | `BATTLEFIELD_CACHE_TTL` | `60` | 玩家战绩缓存秒数，范围 0–3,600。 |
 | `BATTLEFIELD_SERVER_CACHE_TTL` | `10` | 服务器搜索和详情缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_STATUS_CACHE_TTL` | `30` | 在线统计缓存秒数，范围 0–300。 |
@@ -158,9 +158,9 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 
 明细先采用上游有效数值。数值百分比 `51.84` 和带百分号的 `"51.84%"` 都显示为 `51.84%`。比率字段缺失或为 `null` 时，只在分子、分母可靠且分母大于零的情况下推导。格式化时长可解析天、小时、分钟、秒和小数秒，显示到秒。有效的 `0` 会显示，非法字段会省略。空数组显示暂无战绩。非空数组如果没有任何可解析记录，会提示上游数据异常。
 
-支持 `lang` 的接口会使用配置值，GameTools 的某些条目在 `zh-cn` 下仍使用英文。精确筛选应使用实际返回的装备全名。同名条目可能代表不同记录，例如公开测试样本包含重复的 `Ammo Pouch`。
+支持 `lang` 的接口默认请求 `zh-tw`。图片和文字使用同一译名流程，优先查内置已审核词条和运营者词表，再用 OpenCC `tw2s` 处理繁中游戏字段。玩家 EAID、服务器名称与描述保持原始内容。装备模型保留原始名称与标识。简繁转换产生同名时，精确查询继续报告歧义。英文全名在繁中结果无匹配时按同一平台、同一 Persona ID 查询 GameTools 英文数据。若稳定装备 ID 或两边均唯一的已知 CDN 图片能确认对应型号，则展示原繁中快照的统计，否则展示该英文快照中的完整目标行。共享图片不用于区分变体。
 
-GameTools 可按经核实的 `#PersonaID` 查询，已有 Persona ID 的绑定会沿用该标识。样本中部分改名后的 EAID 未被 GameTools 索引，部分装备也缺上游行。此版本继续使用 GameTools；社区 bf-manager 的身份与武器接口仍需确认持续调用条件，未用于线上查询。已生成的译名表可翻译有记录的装备。 [GameTools ReDoc](https://api.gametools.network/redoc) · [bf-manager 的 Tenko 客户端](https://pypi.org/project/tenko-plugin-bf1/0.1.22/)
+GameTools 可按经核实的 `#PersonaID` 查询，已有 Persona ID 的绑定会沿用该标识。样本中部分改名后的 EAID 未被 GameTools 索引，Burton LMR 的部分型号也缺上游行。此版本继续使用 GameTools；社区 bf-manager 的身份与武器接口仍需确认持续调用条件，未用于线上查询。已生成的译名表可翻译有记录的装备。 [GameTools ReDoc](https://api.gametools.network/redoc) · [bf-manager 的 Tenko 客户端](https://pypi.org/project/tenko-plugin-bf1/0.1.22/)
 
 ### 服务器接口及统计口径
 
@@ -184,24 +184,9 @@ GameTools 可按经核实的 `#PersonaID` 查询，已有 Persona ID 的绑定�
 - PNG 在线程池渲染，限制为 1200×7000、840 万像素、5 MiB。排队、执行和已经超时但仍在工作的线程始终计入额度。图片忙、生成失败或 OneBot 明确拒绝时直接用已有数据降级为文字。投递结果不明时不重发。
 - 素材独立限流，使用 512 项及配置字节上限的磁盘 LRU，正缓存至多 7 天，失败缓存 60 秒。仅允许静态 PNG/JPEG/WebP，远程每件最多 2 MiB，解码最多 400 万像素，拒绝重定向和非公网解析结果。同 URL 合并，临时文件同目录原子替换。
 
-## Ubuntu 24.04 实机验证与升级计划
+## 部署与回退
 
-先在与生产环境同样规格的 Ubuntu 24.04 验证实例使用 Python 3.12、宿主锁定依赖，以及独立测试绑定库和 OneBot 连接。用 `python -m pip check` 和下列命令确认解释器及 Pillow 版本。对 4 核 4 GB 共享服务器先使用默认 2 个渲染线程、8 个等待额度。
-
-```sh
-python -m pip check
-python -c "import sys, PIL; print(sys.version, PIL.__version__)"
-python -m pip install --no-deps --upgrade /path/to/nonebot_plugin_battlefield-0.4.0.dev2-py3-none-any.whl
-python -m pip check
-```
-
-1. 复制测试用 `bindings.sqlite3`，核对 `/bfme`、指定玩家、绑定玩家、`--text` 和全局 `text` 模式。观察启动日志中的 `0.4.0.dev2`，检查已绑定的 Persona ID 和 `vehicles --by-category`。
-2. 在真机 QQ 中检查综合三列、武器 2×5、20 项边界、载具、兵种竖柱、模式、服务器表格及详情三种视图。确认 OneBot 接受内存 Base64 PNG，检查 QQ 压缩后的长卡可读性。
-3. 在测试环境跑离线基准并记录 RSS、队列占用、P95 和文字降级。设置测试素材目录以后再验海报及授权装备，模拟断网、缺图、无效字体及重启。
-4. 实机通过后安排生产窗口。核对宿主的 systemd 单元、实际解释器和工作目录，先用 SQLite `.backup` 备份绑定库。保持现有 `EXTERNAL_PLUGINS`、数据库路径和依赖锁，使用实际 Bot 虚拟环境安装经确认的 Wheel，通过 `pip check` 后重启并查看日志。
-5. 若图片不适合当前宿主，设置 `BATTLEFIELD_OUTPUT_MODE=text` 并重启。若需回退到仅支持 v1 绑定库的旧 Wheel，先停止 Bot 并备份当前数据库，再恢复已校验的 v1 备份，安装旧 Wheel 并运行依赖检查。恢复较早的备份会丢失此后发生的绑定变更。
-
-dev1 的图片功能已在 Ubuntu 和真实 QQ 验证。dev2 为本地测试包，等待本轮 Ubuntu 和 QQ 复测。
+本地测试 Wheel 为 `0.4.0.dev3`。安装时让 pip 解析新增的 OpenCC 依赖。dev2 与 dev3 沿用同一份绑定数据库及显式宿主配置。Ubuntu 24.04、OneBot 和真实 QQ 的验收步骤，以及 dev2 回退方法见 [部署说明](DEPLOYMENT.md)。变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 本地检查与打包
 

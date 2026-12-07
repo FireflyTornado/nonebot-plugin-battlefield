@@ -1,17 +1,33 @@
 """Versioned BF1 name crosswalk. Keep upstream names on the data models."""
 
 import json
+import re
 import unicodedata
+from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
+from threading import local
+
+from opencc import OpenCC
 
 MAX_CATALOG_BYTES = 512 * 1024
 MAX_NAME = 120
+HAN = re.compile(r"[\u3400-\u9fff\U00020000-\U000323af]")
+_converters = local()
 
 
 def name_key(value: str) -> str:
     normalized = unicodedata.normalize("NFKC", value).casefold()
     return " ".join(normalized.replace("–", "-").replace("—", "-").split())
+
+
+@lru_cache(maxsize=2048)
+def simplified(value: str) -> str:
+    if not HAN.search(value):
+        return value
+    if not hasattr(_converters, "traditional"):
+        _converters.traditional = OpenCC("tw2s.json")
+    return _converters.traditional.convert(value)
 
 
 CATALOG = json.loads(
@@ -36,6 +52,7 @@ def _index(groups):
 
 
 _NAMES = _index(CATALOG["entries"])
+_CLASSES = _NAMES["classes"]
 
 
 def _valid_name(value: object) -> bool:
@@ -119,10 +136,17 @@ def load_local_catalog(path: Path) -> int:
 def display_name(group: str, original: str | None) -> str | None:
     if original is None:
         return None
-    matches = _NAMES.get(group, {}).get(name_key(original), {})
+    converted = simplified(original)
+    index = _NAMES.get(group, {})
+    matches = index.get(name_key(original)) or index.get(name_key(converted), {})
     if len(matches) == 1:
-        return next(iter(matches.values())).get("zh_cn", original)
-    return original
+        return next(iter(matches.values())).get("zh_cn", converted)
+    return converted
+
+
+def class_name(original: str) -> str:
+    matches = _CLASSES.get(name_key(original)) or _CLASSES.get(name_key(simplified(original)), {})
+    return next(iter(matches)) if len(matches) == 1 else original
 
 
 def bilingual_name(group: str, original: str) -> str:
@@ -131,8 +155,10 @@ def bilingual_name(group: str, original: str) -> str:
 
 
 def matches_name(group: str, original: str, query: str) -> bool:
-    left, right = name_key(original), name_key(query)
-    if left == right:
+    left = {name_key(original), name_key(simplified(original))}
+    right = {name_key(query), name_key(simplified(query))}
+    if not left.isdisjoint(right):
         return True
     index = _NAMES.get(group, {})
-    return not index.get(left, {}).keys().isdisjoint(index.get(right, {}))
+    originals = {entry for key in left for entry in index.get(key, {})}
+    return any(not originals.isdisjoint(index.get(key, {})) for key in right)

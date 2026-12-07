@@ -27,7 +27,7 @@ HELP = "\n".join(
         "/bf1 modes [玩家]  游戏模式（别名 模式）",
         "玩家可填 EAID 或 #PersonaID，省略时使用绑定。",
         "战绩与服务器查询默认发图。加 --text 使用原文字输出。",
-        "装备图片默认 2 列 × 5 行。可加 --rows 1–10、--cols 1–3、--limit 1–20。",
+        "装备图片每行一件，默认 5 件。可加 --limit 1–10 调整数量。",
         "装备文字默认前 5 项。" + EQUIPMENT_USAGE,
         '/bf1 weapons --name "SMLE MKIII"',
         '/bf1 servers "服务器关键词"  搜索（别名 服务器）',

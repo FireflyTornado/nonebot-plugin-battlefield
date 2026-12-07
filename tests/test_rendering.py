@@ -14,8 +14,9 @@ from PIL import Image
 
 from nonebot_plugin_battlefield.bf1_aggregate import parse_aggregate
 from nonebot_plugin_battlefield.bf1_details import ClassStats, DetailStats
-from nonebot_plugin_battlefield.commands import EquipmentGrid, InvalidQuery, parse_command
+from nonebot_plugin_battlefield.commands import InvalidQuery, parse_command
 from nonebot_plugin_battlefield.config import Config
+from nonebot_plugin_battlefield.formatting import format_details
 from nonebot_plugin_battlefield.rendering.assets import (
     MAX_DOWNLOAD,
     RESOURCES,
@@ -64,17 +65,14 @@ def text_labels(tree):
 class CardTests(unittest.TestCase):
     def test_layout_options_and_text_compatibility(self):
         for command, expected in (
-            ("武器 AuditPlayer", EquipmentGrid()),
-            ("weapons #42 --limit 19", EquipmentGrid(10, 2, 19)),
-            ("vehicles --rows 2 --cols 3 --limit 20", EquipmentGrid(2, 3, 20)),
-            ("weapons --cols 1 --rows 4", EquipmentGrid(4, 1)),
+            ("武器 AuditPlayer", 5),
+            ("vehicles #42", 5),
+            ("weapons #42 --limit 10", 10),
+            ("vehicles --limit 1", 1),
         ):
-            self.assertEqual(parse_command(command).grid, expected)
-        self.assertEqual(parse_command("weapons --rows 10 --cols 3").grid.capacity, 20)
-        self.assertEqual(parse_command("weapons --rows 2 --cols 3 --limit 20").grid.capacity, 6)
+            self.assertEqual(parse_command(command).limit, expected)
         self.assertEqual(parse_command("weapons --text").limit, 5)
         self.assertEqual(parse_command("weapons --limit 10 --text").limit, 10)
-        self.assertEqual(parse_command("weapons", image=False).limit, 5)
         self.assertEqual(
             parse_command('weapons AuditPlayer --text --name "SMLE MKIII"').equipment_name,
             "SMLE MKIII",
@@ -83,10 +81,10 @@ class CardTests(unittest.TestCase):
         self.assertTrue(parse_command('服务器 "Anime Server" --text --limit 10').text)
         self.assertTrue(parse_command("服务器详情 12345 --text --settings").text)
         for invalid in (
-            "weapons --rows 0",
-            "vehicles --cols 4",
-            "weapons --rows 11",
-            "vehicles --limit 21",
+            "weapons --rows 5",
+            "vehicles --cols 1",
+            "weapons --limit 0",
+            "vehicles --limit 11",
             "weapons --text --limit 11",
             "vehicles --rows 2 --text",
             "weapons --limit 5 --name SMLE",
@@ -105,11 +103,11 @@ class CardTests(unittest.TestCase):
         self.assertIn("数据暂不可用", labels)
         self.assertEqual(
             tuple(text_labels(tree.children[1].children[-1])),
-            ("请求时间 2026-12-06 00:00:00+00:00",),
+            ("数据来源 GameTools · 请求时间 2026-12-06 00:00:00+00:00",),
         )
         image = PillowRenderer()(card, {"banner": b"invalid", "avatar": png()})
         with Image.open(BytesIO(image)) as result:
-            self.assertEqual(result.width, 1200)
+            self.assertEqual(result.width, 700)
             result.verify()
 
     def test_equipment_matching_ranking_and_large_counts(self):
@@ -121,15 +119,44 @@ class CardTests(unittest.TestCase):
         self.assertIsNone(player_card(duplicate, name=rows[0].name))
         self.assertIsNone(player_card(weapons, name="no equipment"))
         self.assertTrue(player_card(weapons, name=rows[0].name).body.detail)
-        card = player_card(
-            replace(weapons, entries=(unusual, *rows[1:])), grid=EquipmentGrid(10, 3)
-        )
+        self.assertEqual(len(player_card(weapons).body.entries), 5)
+        card = player_card(replace(weapons, entries=(unusual, *rows[1:])), limit=10)
         self.assertEqual(card.body.entries[0], unusual)
-        self.assertEqual(len(card.body.entries), 20)
-        self.assertLessEqual(len(card.media()), 22)
+        self.assertEqual(len(card.body.entries), 10)
+        self.assertLessEqual(len(card.media()), 12)
         labels = tuple(text_labels(Cards(Fonts(RESOURCES / "NotoSansSC.ttf"), {}).compose(card)))
         result = " ".join(labels)
         self.assertIn("★ 92,233,720,368,547,758", result)
+
+    def test_equipment_cards_share_single_column_and_six_weapon_metrics(self):
+        snapshot = aggregate()
+        fonts = Fonts(RESOURCES / "NotoSansSC.ttf")
+        cards = Cards(fonts, {})
+        weapons = player_card(snapshot.weapons.data, limit=10)
+        listing = cards.compose(weapons).children[1].children[1]
+        self.assertEqual(listing.axis, "column")
+        self.assertEqual(len(listing.children), 10)
+        self.assertEqual(listing.children[0].children[0].axis, "row")
+        values = set(text_labels(listing.children[0]))
+        self.assertTrue({"击杀", "KPM", "命中率", "爆头率", "每击杀命中", "使用时长"} <= values)
+        self.assertIn("暂无装备图", values)
+        self.assertIn("★ 5", values)
+        career = cards.compose(player_card(snapshot)).children[1].children
+        self.assertEqual(career[3].children[0], listing.children[0])
+        self.assertEqual(len(career[3].children), 3)
+        self.assertEqual(len(career[5].children), 3)
+        self.assertTrue(all("摧毁载具" in set(text_labels(row)) for row in career[5].children))
+
+    def test_named_weapon_keeps_numeric_zero_and_unknown_fields_distinct(self):
+        detail = aggregate().weapons.data
+        row = replace(
+            detail.entries[0], name="很长的装备名称" * 11, kills=0, kpm=0, accuracy_percent=None
+        )
+        card = player_card(replace(detail, entries=(row,)), name=row.name)
+        node = Cards(Fonts(RESOURCES / "NotoSansSC.ttf"), {}).compose(card)
+        labels = tuple(text_labels(node))
+        self.assertTrue({"武器详情", "0", "0.00", "★ 0", "—", "暂无装备图"} <= set(labels))
+        self.assertIn(row.name, "".join(labels))
 
     def test_classes_extreme_zero_and_missing(self):
         rows = tuple(
@@ -152,6 +179,26 @@ class CardTests(unittest.TestCase):
             broken = class_list(replace(result, entries=modified))
             self.assertIsNone(broken.shares)
             self.assertEqual(broken.heights, {})
+
+    def test_classes_image_shows_only_infantry_and_keeps_text_records(self):
+        result = aggregate().classes.data
+        result = replace(
+            result,
+            entries=(
+                *result.entries,
+                ClassStats("Pilot", 0, 999, 0, 0, image_url=IMAGE_URL),
+            ),
+        )
+        card = player_card(result)
+        infantry = replace(
+            result, entries=tuple(row for row in result.entries if row.name in INFANTRY)
+        )
+        self.assertEqual(card, player_card(infantry))
+        self.assertNotIn(IMAGE_URL, card.media())
+        labels = set(text_labels(Cards(Fonts(RESOURCES / "NotoSansSC.ttf"), {}).compose(card)))
+        self.assertTrue({"突击兵", "医护兵", "支援兵", "侦察兵"} <= labels)
+        self.assertTrue({"其他兵种", "飞行员", "坦克兵", "骑兵"}.isdisjoint(labels))
+        self.assertIn("飞行员", format_details(result, "pc", limit=12))
 
 
 class AssetTests(unittest.IsolatedAsyncioTestCase):

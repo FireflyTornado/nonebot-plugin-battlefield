@@ -15,6 +15,7 @@
     "assault": "https://www.ea.com/zh-tw/games/battlefield/news/conquest-assault-mode-all-you-need-to-know",
     "suez": "https://www.ea.com/zh-tw/games/battlefield/news/official-custom-game-line-of-sight",
     "legacy": "Battlefield 0.4.0.dev0 display labels (search aliases only unless separately verified)",
+    "gametools-verified": "GameTools BF1 en-us/zh-tw review snapshots; normalized names verified against paired rows",
     "reference": "Operator reference image or community spelling (search aliases only)"
   },
   "entries": {
@@ -104,16 +105,14 @@
         ]
       },
       "Howell Automatic Factory": {
-        "source": "legacy",
-        "aliases": [
-          "Howell 自动步枪（原厂）"
-        ]
+        "source": "gametools-verified",
+        "zh_tw": "Howell 自動步槍（原廠）",
+        "zh_cn": "Howell 自动步枪（原厂）"
       },
       "Howell Automatic Sniper": {
-        "source": "legacy",
-        "aliases": [
-          "Howell 自动步枪（狙击手）"
-        ]
+        "source": "gametools-verified",
+        "zh_tw": "Howell 自動步槍（狙擊手）",
+        "zh_cn": "Howell 自动步枪（狙击手）"
       },
       "Mortar — HE": {
         "source": "legacy",
@@ -232,12 +231,14 @@
       "Pilot": {
         "source": "sinai",
         "zh_tw": "飛行員",
-        "zh_cn": "飞行员"
+        "zh_cn": "飞行员",
+        "aliases": ["駕駛員", "驾驶员"]
       },
       "Tanker": {
         "source": "service",
         "zh_tw": "坦克兵",
-        "zh_cn": "坦克兵"
+        "zh_cn": "坦克兵",
+        "aliases": ["坦克"]
       },
       "Cavalry": {
         "source": "sinai",

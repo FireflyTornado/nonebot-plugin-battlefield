@@ -11,7 +11,13 @@ from typing import Literal, cast
 from nonebot import logger
 
 from .bf1_aggregate import BF1Aggregate, SectionState, parse_aggregate
-from .bf1_details import DetailKind, DetailStats, parse_details
+from .bf1_details import (
+    DetailKind,
+    DetailStats,
+    equipment_identity,
+    equipment_matches,
+    parse_details,
+)
 from .bf1_servers import (
     SERVER_ENDPOINTS,
     ServerDetails,
@@ -29,6 +35,7 @@ from .bindings import BindingService, validate_eaid
 from .config import Config
 from .database import UserKey
 from .gametools import Failure, GameToolsClient, GameToolsError
+from .names import HAN
 
 CACHE_SIZE = 256
 MAX_IN_FLIGHT = 8
@@ -136,6 +143,57 @@ class BF1Service:
         result = cast(BF1Aggregate, await self._query(_player_lookup("all", params)))
         await self._remember_binding(binding, result.stats.persona_id, params["platform"])
         return result
+
+    async def equipment_by_name(self, result: DetailStats, name: str) -> tuple[DetailStats, str]:
+        if (
+            result.kind not in ("weapons", "vehicles")
+            or result.persona_id is None
+            or result.platform is None
+            or self.language.casefold() == "en-us"
+            or HAN.search(name)
+            or re.search(r"[a-zA-Z]", name) is None
+            or not any(HAN.search(entry.name) for entry in result.entries)
+            or equipment_matches(result.entries, name)
+        ):
+            return result, name
+        # An English lookup uses an independently verified snapshot of the same persona.
+        key = _player_lookup(
+            result.kind,
+            {
+                "playerid": str(result.persona_id),
+                "platform": result.platform,
+                "lang": "en-us",
+            },
+        )
+        try:
+            english = cast(DetailStats, await self._query(key, reuse_aggregate=True))
+        except GameToolsError as exc:
+            if exc.reason is Failure.NOT_FOUND:
+                return result, name
+            raise
+        if (
+            result.user_id is not None
+            and english.user_id is not None
+            and result.user_id != english.user_id
+        ):
+            raise GameToolsError(Failure.IDENTITY_MISMATCH)
+        matches = equipment_matches(english.entries, name)
+        if not matches:
+            return result, name
+        if len(matches) == 1 and (identity := equipment_identity(matches[0])) is not None:
+            using_asset = identity[0] == "asset"
+            peers = sum(
+                equipment_identity(row, asset=using_asset) == identity for row in english.entries
+            )
+            localized = tuple(
+                row
+                for row in result.entries
+                if equipment_identity(row, asset=using_asset) == identity
+            )
+            if peers == len(localized) == 1:
+                return replace(result, entries=localized), localized[0].name
+        # Shared artwork cannot identify a variant. Keep the English snapshot intact.
+        return english, name
 
     async def aggregate_or_stats_for(
         self, user: UserKey | None, player: Player | None = None

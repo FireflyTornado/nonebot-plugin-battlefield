@@ -364,6 +364,8 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             ("/bf1 vehicles #0", "Persona ID"),
             ("/bf1 modes #9223372036854775808", "Persona ID"),
             ("/bf1 weapons --limit 11", "1–10"),
+            ("/bf1 weapons --cols 1", "装备查询"),
+            ("/bf1 vehicles --rows 5", "装备查询"),
             ("/bf1 weapons ExampleEAID --limit 0", "1–10"),
             ("/bf1 weapons --name SMLE MKIII", "完整装备名称"),
             ('/bf1 weapons --name "SMLE MKIII', "引号"),

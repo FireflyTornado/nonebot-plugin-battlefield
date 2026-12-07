@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from .bf1 import BF1Service, BF1Stats, InvalidPersonaID, NoBinding
 from .bf1_aggregate import BF1Aggregate
+from .bf1_details import DetailStats
 from .bf1_servers import ServerDetails, ServerQuery, ServerRequest, ServerResults, ServerSearch
 from .bf1_vehicles import summarize_vehicles
 from .bindings import BindingService, InvalidEAID
@@ -211,7 +212,7 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
         message.extract_plain_text() if all(segment.is_text() for segment in message) else None
     )
     try:
-        query = parse_command(plain_text, image=config.battlefield_output_mode == "image")
+        query = parse_command(plain_text)
     except InvalidQuery as exc:
         await bf1_command.finish(str(exc))
     service = bf1_service
@@ -223,6 +224,7 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
         return
     if query.text:
         images = None
+    equipment_name = query.equipment_name
     try:
         user = await _binding_user(bf1_command, bot, event) if query.player is None else None
         if images is not None and query.kind == "stats":
@@ -231,6 +233,8 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
             result = await service.query_for(
                 user, query.kind, query.player, reuse_aggregate=images is not None
             )
+        if equipment_name is not None and isinstance(result, DetailStats):
+            result, equipment_name = await service.equipment_by_name(result, equipment_name)
     except NoBinding:
         await bf1_command.finish(
             f"{NO_BINDING}\n也可使用 /bf1 {query.kind} <EAID 或 #PersonaID> 直接查询。"
@@ -253,7 +257,7 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
     if images is not None:
         from .rendering.models import player_card
 
-        card = player_card(result, grid=query.grid, name=query.equipment_name)
+        card = player_card(result, limit=query.limit, name=equipment_name)
         await _try_image(images, card)
     if isinstance(result, BF1Aggregate):
         result = result.stats
@@ -261,7 +265,7 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
         reply = format_stats(result, service.platform)
     else:
         reply = format_details(
-            result, service.platform, limit=query.limit, equipment_name=query.equipment_name
+            result, service.platform, limit=query.limit, equipment_name=equipment_name
         )
     await bf1_command.finish(MessageSegment.text(reply))
 

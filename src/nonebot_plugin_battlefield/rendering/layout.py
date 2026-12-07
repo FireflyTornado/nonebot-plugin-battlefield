@@ -1,7 +1,7 @@
 """Theme and measured layout primitives shared by the BF1 cards."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -29,6 +29,20 @@ class Theme:
 
 
 THEME = Theme()
+COMMUNITY = replace(
+    THEME,
+    width=700,
+    gutter=21,
+    background="#83502c",
+    surface="#704525",
+    alternate="#794a29",
+    inset="#704525",
+    border="#663b21",
+    gold="#ffdc77",
+    text="#fffdf7",
+    muted="#f0dec7",
+)
+COMMUNITY_LIST = replace(COMMUNITY, width=THEME.width, gutter=THEME.gutter)
 
 
 class Fonts:

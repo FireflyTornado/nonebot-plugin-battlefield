@@ -9,6 +9,7 @@ from .bf1_servers import (
     ServerSummary,
     StatusCounts,
 )
+from .names import bilingual_name
 
 MAX_SERVER_MESSAGE = 1800
 MAX_VISIBLE_ROTATION = 25
@@ -50,7 +51,11 @@ def _counts(players: int | None, servers: int | None) -> str:
 
 
 def _summary(server: ServerSummary) -> list[str]:
-    parts = [value for value in (server.map_name, server.mode) if value is not None]
+    parts = [
+        bilingual_name(group, value)
+        for group, value in (("maps", server.map_name), ("modes", server.mode))
+        if value is not None
+    ]
     if server.region is not None:
         parts.append(_region(server.region))
     if server.players is not None and server.capacity is not None:
@@ -114,7 +119,8 @@ def _detail(result: ServerDetails, view: str | None) -> str:
         if not result.rotation:
             return "\n".join([*lines, "地图轮换为空。"])
         rows = [
-            f"{i}. {entry.map_name}" + (f"｜{entry.mode}" if entry.mode else "")
+            f"{i}. {bilingual_name('maps', entry.map_name)}"
+            + (f"｜{bilingual_name('modes', entry.mode)}" if entry.mode else "")
             for i, entry in enumerate(result.rotation, start=1)
         ]
         return _bounded_rows(

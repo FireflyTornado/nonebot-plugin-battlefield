@@ -2,6 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import ClassVar, Literal
+from urllib.parse import urlsplit
 
 from nonebot import logger
 
@@ -19,7 +20,7 @@ from .bf1_values import (
     win_ratio,
 )
 from .gametools import Failure, GameToolsError
-from .names import matches_name
+from .names import class_name, matches_name
 
 DetailKind = Literal["weapons", "vehicles", "classes", "modes"]
 MAX_DETAIL_ROWS = 512
@@ -199,7 +200,7 @@ def _class(row: dict[str, object]) -> ClassStats | None:
     if name is None or all(v is None for v in (kills, seconds, score, kpm)):
         return None
     return ClassStats(
-        name,
+        class_name(name),
         kills,
         seconds,
         score,
@@ -290,6 +291,28 @@ def equipment_matches(entries: tuple[DetailEntry, ...], name: str) -> tuple[Deta
             "weapons" if isinstance(entry, WeaponStats) else "vehicles", entry.name, name
         )
     )
+
+
+def equipment_identity(entry: DetailEntry, *, asset: bool = False) -> tuple[str, str] | None:
+    if not isinstance(entry, (WeaponStats, VehicleStats)):
+        return None
+    if entry.source_id and not asset:
+        return "id", entry.source_id.casefold()
+    if entry.image_url:
+        url = urlsplit(entry.image_url)
+        if (
+            url.scheme == "https"
+            and url.netloc
+            in {
+                "eaassets-a.akamaihd.net",
+                "cdn.gametools.network",
+            }
+            and url.path
+            and not url.query
+            and not url.fragment
+        ):
+            return "asset", entry.image_url
+    return None
 
 
 def rank_equipment(entries: tuple[DetailEntry, ...]) -> list[tuple[int | None, DetailEntry]]:

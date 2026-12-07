@@ -7,6 +7,8 @@ from typing import Literal
 
 from ..bf1_aggregate import BF1Aggregate
 from ..bf1_details import (
+    DEFAULT_EQUIPMENT_LIMIT,
+    MAX_EQUIPMENT_LIMIT,
     ClassStats,
     DetailStats,
     ModeStats,
@@ -16,12 +18,11 @@ from ..bf1_details import (
 )
 from ..bf1_servers import ServerDetails, ServerQuery, ServerResults, ServerSearch, ServerSummary
 from ..bf1_stats import BF1Stats
-from ..commands import EquipmentGrid
+from ..names import matches_name
 
 EquipmentKind = Literal["weapons", "vehicles"]
 Equipment = WeaponStats | VehicleStats
 INFANTRY = ("Assault", "Medic", "Support", "Scout")
-OTHER_CLASSES = ("Pilot", "Tanker", "Cavalry")
 PLOT_HEIGHT = 276
 
 
@@ -52,7 +53,6 @@ class Identity:
 class EquipmentList:
     kind: EquipmentKind
     entries: tuple[Equipment, ...]
-    grid: EquipmentGrid
     detail: bool = False
     partial: bool = False
 
@@ -136,7 +136,11 @@ def map_key(server: ServerSummary) -> str | None:
 
 
 def equipment_image(entry: Equipment) -> str | None:
-    if entry.name.casefold() == "howell automatic sniper" and entry.image_url:
+    if (
+        isinstance(entry, WeaponStats)
+        and entry.image_url
+        and matches_name("weapons", entry.name, "Howell Automatic Sniper")
+    ):
         # The upstream variant currently points to the factory silhouette without a scope.
         filename = entry.image_url.split("?", 1)[0].rsplit("/", 1)[-1].casefold()
         if filename == "bsa_howell-c3f2e18b.png":
@@ -170,65 +174,55 @@ def _ranked(result: DetailStats, limit: int) -> tuple[Equipment, ...]:
 
 
 def _equipment(
-    result: DetailStats, kind: EquipmentKind, grid: EquipmentGrid, name: str | None
+    result: DetailStats, kind: EquipmentKind, limit: int, name: str | None
 ) -> EquipmentList | None:
     if name is None:
-        return EquipmentList(
-            kind, _ranked(result, grid.capacity), grid, partial=bool(result.skipped_rows)
-        )
+        return EquipmentList(kind, _ranked(result, limit), partial=bool(result.skipped_rows))
     matches = equipment_matches(result.entries, name)
     if len(matches) != 1 or not isinstance(matches[0], (WeaponStats, VehicleStats)):
         return None
-    return EquipmentList(kind, (matches[0],), grid, detail=True)
+    return EquipmentList(kind, (matches[0],), detail=True)
 
 
 def class_list(result: DetailStats) -> ClassList:
     entries = tuple(
         entry
         for entry in result.entries
-        if isinstance(entry, ClassStats) and entry.name in (*INFANTRY, *OTHER_CLASSES)
+        if isinstance(entry, ClassStats) and entry.name in INFANTRY
     )
-    primary = [entry for entry in entries if entry.name in INFANTRY]
-    by_name = {entry.name: entry.seconds_played for entry in primary}
+    by_name = {entry.name: entry.seconds_played for entry in entries}
     seconds = {name: value for name, value in by_name.items() if value is not None}
     total = sum(seconds.values())
     shares = heights = None
-    if len(primary) == len(seconds) == len(INFANTRY) and total > 0:
+    if len(entries) == len(seconds) == len(INFANTRY) and total > 0:
         shares = {name: 100 * seconds[name] / total for name in INFANTRY}
         scale = max(10, ceil(max(shares.values()) / 10) * 10)
         heights = {name: round(PLOT_HEIGHT * part / scale) for name, part in shares.items()}
     # Keep at most one record per label and suppress data from duplicate entries.
-    counts = {
-        name: sum(row.name == name for row in entries) for name in (*INFANTRY, *OTHER_CLASSES)
-    }
+    counts = {name: sum(row.name == name for row in entries) for name in INFANTRY}
     return ClassList(tuple(row for row in entries if counts[row.name] == 1), shares, heights or {})
 
 
 def player_card(
     result: BF1Aggregate | BF1Stats | DetailStats,
     *,
-    grid: EquipmentGrid | None = None,
+    limit: int = DEFAULT_EQUIPMENT_LIMIT,
     name: str | None = None,
 ) -> Card | None:
     if isinstance(result, BF1Aggregate):
         stats = result.stats
-        compact = EquipmentGrid(3, 1)
         weapons = (
-            _equipment(result.weapons.data, "weapons", compact, None)
-            if result.weapons.data
-            else None
+            _equipment(result.weapons.data, "weapons", 3, None) if result.weapons.data else None
         )
         vehicles = (
-            _equipment(result.vehicles.data, "vehicles", compact, None)
-            if result.vehicles.data
-            else None
+            _equipment(result.vehicles.data, "vehicles", 3, None) if result.vehicles.data else None
         )
         return Card(Identity.from_stats(stats), Career(stats, weapons, vehicles))
     identity = Identity.from_stats(result)
     if isinstance(result, BF1Stats):
         return Card(identity, Career(result, None, None))
     if result.kind in ("weapons", "vehicles"):
-        selection = _equipment(result, result.kind, grid or EquipmentGrid(), name)
+        selection = _equipment(result, result.kind, max(1, min(limit, MAX_EQUIPMENT_LIMIT)), name)
         return Card(identity, selection) if selection is not None else None
     if result.kind == "classes":
         return Card(identity, class_list(result))

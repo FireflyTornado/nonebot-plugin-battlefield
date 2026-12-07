@@ -57,18 +57,19 @@ class PillowRenderer:
                     layers[key] = raster
                 except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                     continue
-            node = Cards(fonts, layers).compose(card)
-            return _Canvas(fonts, layers).render(node)
+            cards = Cards(fonts, layers)
+            node = cards.compose(card)
+            return _Canvas(fonts, layers, cards.theme).render(node)
         finally:
             for image in layers.values():
                 image.close()
 
 
 class _Canvas:
-    def __init__(self, fonts: Fonts, images: dict[str, Image.Image]):
+    def __init__(self, fonts: Fonts, images: dict[str, Image.Image], theme=THEME):
         self.fonts = fonts
         self.images = images
-        self.theme = THEME
+        self.theme = theme
 
     def _fit_picture(self, node: Picture) -> Image.Image:
         size = (node.width, node.height)
