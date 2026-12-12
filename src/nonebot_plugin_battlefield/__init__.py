@@ -239,9 +239,18 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
             result = await service.aggregate_or_stats_for(user, query.player)
         else:
             result = await service.query_for(
-                user, query.kind, query.player, reuse_aggregate=images is not None
+                user,
+                query.kind,
+                query.player,
+                reuse_aggregate=images is not None,
+                equipment_name=equipment_name,
+                by_category=query.by_category,
             )
-        if equipment_name is not None and isinstance(result, DetailStats):
+        if (
+            equipment_name is not None
+            and isinstance(result, DetailStats)
+            and not service.uses_provider_routing
+        ):
             result, equipment_name = await service.equipment_by_name(result, equipment_name)
     except NoBinding:
         await bf1_command.finish(
@@ -252,11 +261,14 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
     except InvalidPersonaID:
         await bf1_command.finish(INVALID_PERSONA_ID)
     except GameToolsError as exc:
-        await bf1_command.finish(ERROR_MESSAGES[exc.reason])
+        message = ERROR_MESSAGES[exc.reason]
+        if service.uses_provider_routing:
+            message = message.replace("GameTools", "战绩数据源")
+        await bf1_command.finish(message)
     except sqlite3.Error as exc:
         logger.error("[Battlefield] 战绩查询读取绑定失败（{}）", type(exc).__name__)
         await bf1_command.finish(DB_UNAVAILABLE)
-    if query.by_category:
+    if query.by_category and not service.uses_provider_routing:
         result = summarize_vehicles(result)
         if result is None:
             await bf1_command.finish(

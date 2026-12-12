@@ -32,6 +32,7 @@ class Config(BaseModel):
     battlefield_cache_ttl: float = Field(default=60, ge=0, le=3600)
     battlefield_server_cache_ttl: float = Field(default=10, ge=0, le=300)
     battlefield_status_cache_ttl: float = Field(default=30, ge=0, le=300)
+    battlefield_primary_provider: Literal["bf-manager", "gametools"] = "bf-manager"
     battlefield_bf_manager_enabled: bool = False
     battlefield_bf_manager_api_base_url: AnyHttpUrl = AnyHttpUrl(f"https://{BF_MANAGER_HOST}")
     battlefield_bf_manager_api_key: SecretStr | None = Field(default=None, repr=False, exclude=True)

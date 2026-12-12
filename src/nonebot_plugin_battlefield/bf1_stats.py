@@ -65,6 +65,7 @@ class BF1Stats:
     source: str = "GameTools"
     rounds_completed: int | None = None
     vehicles_destroyed: int | None = None
+    used_backup: bool = False
 
     @property
     def rank_progress_percent(self) -> float | None:
@@ -86,6 +87,7 @@ _METADATA = {
     "source",
     "rounds_completed",
     "vehicles_destroyed",
+    "used_backup",
 }
 _STAT_FIELDS = tuple(item.name for item in fields(BF1Stats) if item.name not in _METADATA)
 

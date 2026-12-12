@@ -90,7 +90,7 @@ def _bounded_rows(
 
 
 def _search(result: ServerResults, limit: int) -> str:
-    lines = [f"《战地1》服务器搜索（{result.platform.upper()}）"]
+    lines = [f"《战地1》服务器搜索（{result.platform.upper()}）", "数据来源 GameTools"]
     if not result.servers:
         return "\n".join([*lines, "没有找到匹配的服务器。"])
     rows = []
@@ -109,7 +109,7 @@ def _search(result: ServerResults, limit: int) -> str:
 def _detail(result: ServerDetails, view: str | None) -> str:
     server = result.server
     title = {"rotation": "地图轮换", "settings": "服务器设置"}.get(view, "服务器详情")
-    lines = [f"《战地1》{title}（{result.platform.upper()}）"]
+    lines = [f"《战地1》{title}（{result.platform.upper()}）", "数据来源 GameTools"]
     if server.name is not None:
         lines.append(server.name)
     lines.append(f"GameID {server.game_id}")

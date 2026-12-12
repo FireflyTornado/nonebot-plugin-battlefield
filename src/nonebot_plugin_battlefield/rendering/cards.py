@@ -7,6 +7,7 @@ from datetime import datetime
 from PIL import Image, ImageDraw, ImageOps
 
 from ..bf1_details import ClassStats, WeaponStats
+from ..formatting import source_label
 from ..names import display_name
 from ..server_formatting import (
     MAX_VISIBLE_ROTATION,
@@ -95,24 +96,25 @@ class Cards:
         )
 
     def build_card(
-        self, title: str, header: Node, blocks: tuple[Node, ...], stamp: datetime | None
+        self,
+        title: str,
+        header: Node,
+        blocks: tuple[Node, ...],
+        stamp: datetime | None,
+        source: str = "GameTools",
+        used_backup: bool = False,
     ) -> Box:
-        footer = ()
+        label = source_label(source, used_backup)
         if stamp is not None:
-            label = f"请求时间 {stamp.isoformat(sep=' ', timespec='seconds')}"
-            footer = (
-                Box(
-                    self.inner,
-                    (
-                        self.line(self.inner),
-                        self.text(label, self.inner, 20, color=self.theme.gold),
-                    ),
-                    gap=5,
-                ),
-            )
+            label += f"  ·  请求时间 {stamp.isoformat(sep=' ', timespec='seconds')}"
+        footer = Box(
+            self.inner,
+            (self.line(self.inner), self.text(label, self.inner, 20, color=self.theme.gold)),
+            gap=5,
+        )
         body = Box(
             self.theme.width,
-            (*blocks, *footer),
+            (*blocks, footer),
             padding=(12, self.theme.gutter, 30, self.theme.gutter),
             gap=21,
         )
@@ -144,7 +146,12 @@ class Cards:
         else:
             title, blocks = "游戏模式战绩", (self.modes(body),)
         return self.build_card(
-            title, self.identity(card.identity), blocks, card.identity.queried_at
+            title,
+            self.identity(card.identity),
+            blocks,
+            card.identity.queried_at,
+            card.identity.source,
+            card.identity.used_backup,
         )
 
     def text(
@@ -409,7 +416,7 @@ class Cards:
                 item = "载具类别"
             title = f"{item}{'详情' if body.detail else '战绩'}"
             groups = (self.equipment_rows(body),)
-        footer = "数据来源 GameTools"
+        footer = source_label(identity.source, identity.used_backup)
         if identity.queried_at is not None:
             stamp = identity.queried_at.isoformat(sep=" ", timespec="seconds")
             footer += f"  ·  请求时间 {stamp}"

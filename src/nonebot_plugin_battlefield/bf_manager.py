@@ -1,7 +1,6 @@
 import asyncio
 import json
 from collections import deque
-from dataclasses import dataclass
 from time import monotonic
 
 import httpx
@@ -11,6 +10,10 @@ from .gametools import (
     MAX_RESPONSE_BYTES,
     Failure,
     GameToolsError,
+    JSONResponse,
+    PermissionBackoff,
+    _cache_until,
+    _header_seconds,
     _invalid_json_constant,
     _retry_after,
 )
@@ -21,28 +24,6 @@ STATUS_FAILURES = {
     404: Failure.NOT_FOUND,
     429: Failure.RATE_LIMITED,
 }
-
-
-@dataclass(frozen=True, slots=True)
-class BFManagerResponse:
-    data: dict[str, object]
-    cache_until: float | None
-
-
-def _header_seconds(value: str) -> int | None:
-    return int(value) if value.isascii() and value.isdecimal() and len(value) <= 10 else None
-
-
-def _cache_ttl_cap(headers: httpx.Headers) -> float | None:
-    directives = {}
-    for item in headers.get("Cache-Control", "").split(","):
-        name, _, value = item.strip().lower().partition("=")
-        directives[name] = value.strip('"')
-    if "no-store" in directives or "no-cache" in directives:
-        return 0
-    maximum = _header_seconds(directives.get("max-age", ""))
-    age = _header_seconds(headers.get("Age", "")) or 0
-    return max(0, maximum - age) if maximum is not None else None
 
 
 class BFManagerClient:
@@ -71,6 +52,7 @@ class BFManagerClient:
             transport=transport,
         )
         self._limited_until = 0.0
+        self._permission = PermissionBackoff()
         self._windows = (
             (60, config.battlefield_bf_manager_requests_per_minute, deque()),
             (86400, config.battlefield_bf_manager_requests_per_day, deque()),
@@ -90,9 +72,10 @@ class BFManagerClient:
         now = monotonic()
         return self._available_at(now) > now
 
-    async def get_json(self, path: str, params: dict[str, str] | None = None) -> BFManagerResponse:
+    async def get_json(self, path: str, params: dict[str, str] | None = None) -> JSONResponse:
         if self._http.is_closed:
             raise GameToolsError(Failure.API_UNAVAILABLE)
+        self._permission.check()
         now = monotonic()
         if self._available_at(now) > now:
             raise GameToolsError(Failure.RATE_LIMITED)
@@ -118,14 +101,14 @@ class BFManagerClient:
                 response = await self._http.send(request, stream=True)
                 try:
                     self._observe_limit(response)
+                    self._permission.observe(response.status_code, "bf-manager")
                     if response.status_code != 200:
                         raise GameToolsError(
                             STATUS_FAILURES.get(response.status_code, Failure.API_UNAVAILABLE)
                         )
-                    cap = _cache_ttl_cap(response.headers)
-                    cache_until = monotonic() + cap if cap is not None else None
+                    cache_until = _cache_until(response.headers)
                     data = await self._read_json(response, secret)
-                    return BFManagerResponse(data, cache_until)
+                    return JSONResponse(data, cache_until)
                 finally:
                     await response.aclose()
         except (TimeoutError, httpx.TimeoutException):

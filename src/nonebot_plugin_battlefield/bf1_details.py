@@ -103,6 +103,7 @@ class DetailStats:
     user_id: int | None = None
     avatar_url: str | None = None
     source: str = "GameTools"
+    used_backup: bool = False
 
 
 def _hits_per_kill(value: object, hits: int | None, kills: int | None) -> float | None:

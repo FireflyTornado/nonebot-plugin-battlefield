@@ -69,14 +69,24 @@
         "source": "reference",
         "aliases": [
           "波頓 LMR（戰壕）",
-          "波顿 LMR（战壕）"
+          "波顿 LMR（战壕）",
+          "伯頓 LMR（戰壕）",
+          "伯顿 LMR（战壕）",
+          "伯頓 LMR（壕溝）",
+          "伯顿 LMR（壕沟）",
+          "Burton LMR 战壕型",
+          "Burton LMR 戰壕型"
         ]
       },
       "Burton LMR Optical": {
         "source": "reference",
         "aliases": [
           "波頓 LMR（瞄準鏡）",
-          "波顿 LMR（瞄准镜）"
+          "波顿 LMR（瞄准镜）",
+          "伯頓 LMR（瞄準鏡）",
+          "伯顿 LMR（瞄准镜）",
+          "Burton LMR 瞄准镜型",
+          "Burton LMR 瞄準鏡型"
         ]
       },
       "M1909 Benét–Mercié Telescopic": {

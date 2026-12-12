@@ -21,6 +21,7 @@ from nonebot.message import handle_event
 from pydantic import SecretStr
 
 from nonebot_plugin_battlefield.bf1_vehicles import MODEL_ROSTER
+from nonebot_plugin_battlefield.bf_manager import BFManagerClient
 from nonebot_plugin_battlefield.database import BindingDatabase
 from nonebot_plugin_battlefield.gametools import GameToolsClient
 from tests import driver, plugin
@@ -245,6 +246,39 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.sender.side_effect = NetworkError("ambiguous result")
         await self.message("/bf1 stats DemoPlayer")
         self.assertEqual(len(self.requests), 1)
+
+    async def test_enabled_provider_routes_onebot_text_image_and_render_failure(self) -> None:
+        self.enable_images(battlefield_bf_manager_enabled=True)
+        calls = []
+
+        def bfm(request):
+            calls.append(request.url.path)
+            if request.url.path.endswith("/weapons"):
+                return httpx.Response(503)
+            return httpx.Response(
+                200, json={"summary": {"persona_id": 123, "kills": 7, "deaths": 0}}
+            )
+
+        with (
+            patch.dict(environ, {"BATTLEFIELD_BF_MANAGER_API_KEY": "process-test-token"}),
+            patch(
+                "nonebot_plugin_battlefield.bf1.BFManagerClient",
+                partial(BFManagerClient, transport=httpx.MockTransport(bfm)),
+            ),
+        ):
+            await self.start_plugin()
+        text = await self.message("/bf1 stats #123 --text", group_id=1)
+        self.assertIn("数据来源 bf-manager", text)
+        self.assertIn("死亡 0", text)
+        self.assertEqual(self.requests, [])
+        with patch.object(plugin.module.image_service, "image", AsyncMock(return_value=None)):
+            text = await self.message("/bf1 stats #123", group_id=1)
+            self.assertIn("击杀 888", text)
+            self.assertIn("数据来源 GameTools", text)
+        text = await self.message("/bf1 weapons #123 --text", group_id=1)
+        self.assertIn("GameTools（备用）", text)
+        self.assertEqual([req.path for req in self.requests], ["/bf1/all/", "/bf1/weapons/"])
+        self.assertEqual(calls, ["/api/v1/bf1/stats/123", "/api/v1/bf1/stats/123/weapons"])
 
     async def test_missing_font_uses_text_without_an_extra_request(self) -> None:
         self.enable_images(battlefield_image_font_path=self.db_path.parent / "missing.ttf")

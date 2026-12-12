@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from time import monotonic
 
 from nonebot import logger
 
@@ -7,7 +8,7 @@ from .bf1_details import parse_details
 from .bf1_provider import Player, PlayerIdentity, PlayerQueryKind, PlayerScope, PlayerSnapshot
 from .bf1_stats import parse_stats
 from .bf1_values import asset_url, label, positive_id
-from .gametools import Failure, GameToolsClient, GameToolsError
+from .gametools import Failure, GameToolsClient, GameToolsError, JSONResponse
 
 GAMETOOLS_SOURCE = "gametools"
 ENDPOINTS: dict[PlayerQueryKind, tuple[str, bool]] = {
@@ -25,13 +26,20 @@ def _matches_name(data: dict[str, object], name: str) -> bool:
 
 
 def _verify_identity(
-    data: dict[str, object], scope: PlayerScope, persona_id: int | None = None
+    data: dict[str, object],
+    scope: PlayerScope,
+    persona_id: int | None = None,
+    *,
+    strict: bool = False,
 ) -> PlayerIdentity:
     actual_id = positive_id(data.get("id"))
     platform = data.get("platform")
+    if strict and data.get("id") is None:
+        raise GameToolsError(Failure.INVALID_DATA)
     if (
         actual_id is None
         or (persona_id is not None and actual_id != persona_id)
+        or (strict and "platform" in data and platform is None)
         or (
             platform is not None
             and (not isinstance(platform, str) or platform.casefold() != scope.platform)
@@ -53,7 +61,14 @@ class GameToolsPlayerProvider:
         return self._client.rate_limited
 
     async def fetch_player(
-        self, scope: PlayerScope, player: Player, kind: PlayerQueryKind, language: str
+        self,
+        scope: PlayerScope,
+        player: Player,
+        kind: PlayerQueryKind,
+        language: str,
+        *,
+        single_request: bool = False,
+        resolve_first: bool = False,
     ) -> PlayerSnapshot:
         if scope.game != "bf1" or scope.source != self.source:
             raise GameToolsError(Failure.IDENTITY_MISMATCH)
@@ -63,54 +78,93 @@ class GameToolsPlayerProvider:
         if numeric:
             params["format_values"] = "false"
         if isinstance(player, int):
-            data = await self._client.get_json(path, params | {"playerid": str(player)})
-            identity = _verify_identity(data, scope, player)
+            response = await self._client.get_response(
+                path, params | {"playerid": str(player)}, retry=not single_request
+            )
+            identity = _verify_identity(response.data, scope, player, strict=single_request)
         else:
-            data, identity = await self._fetch_by_name(scope, player, path, params)
+            response, identity = await self._fetch_by_name(
+                scope,
+                player,
+                path,
+                params,
+                single_request=single_request,
+                resolve_first=resolve_first,
+            )
 
+        data = response.data
         queried_at = datetime.now(UTC)
         if kind == "all":
             result = parse_aggregate(data, platform=scope.platform, queried_at=queried_at)
         elif kind == "stats":
             result = parse_stats(data, platform=scope.platform, queried_at=queried_at)
+            if single_request and (result.kills is None or result.deaths is None):
+                raise GameToolsError(Failure.INVALID_DATA)
         else:
             result = parse_details(kind, data, platform=scope.platform, queried_at=queried_at)
-        return PlayerSnapshot(identity, result)
+        cap = response.cache_until
+        return PlayerSnapshot(
+            identity, result, max(0, cap - monotonic()) if cap is not None else None
+        )
 
     async def _resolve_name(
-        self, scope: PlayerScope, name: str
-    ) -> tuple[PlayerIdentity, str | None]:
-        data = await self._client.get_json(
+        self, scope: PlayerScope, name: str, *, retry: bool
+    ) -> tuple[PlayerIdentity, str | None, float | None]:
+        response = await self._client.get_response(
             f"{scope.game}/player/",
             {"name": name, "platform": scope.platform, "skip_battlelog": "true"},
+            retry=retry,
         )
+        data = response.data
         if not _matches_name(data, name):
             raise GameToolsError(Failure.IDENTITY_MISMATCH)
-        return _verify_identity(data, scope), asset_url(data.get("avatar"))
+        return (
+            _verify_identity(data, scope, strict=not retry),
+            asset_url(data.get("avatar")),
+            response.cache_until,
+        )
 
     async def _fetch_by_name(
-        self, scope: PlayerScope, name: str, path: str, params: dict[str, str]
-    ) -> tuple[dict[str, object], PlayerIdentity]:
-        data = None
-        try:
-            data = await self._client.get_json(path, params | {"name": name})
-        except GameToolsError as exc:
-            if exc.reason is not Failure.NOT_FOUND:
-                raise
-        if data is not None and _matches_name(data, name) and positive_id(data.get("id")):
-            return data, _verify_identity(data, scope)
+        self,
+        scope: PlayerScope,
+        name: str,
+        path: str,
+        params: dict[str, str],
+        *,
+        single_request: bool,
+        resolve_first: bool,
+    ) -> tuple[JSONResponse, PlayerIdentity]:
+        response = None
+        if not resolve_first:
+            try:
+                response = await self._client.get_response(
+                    path, params | {"name": name}, retry=not single_request
+                )
+            except GameToolsError as exc:
+                if single_request or exc.reason is not Failure.NOT_FOUND:
+                    raise
+            if response is not None and _matches_name(response.data, name):
+                if single_request or positive_id(response.data.get("id")):
+                    return response, _verify_identity(response.data, scope, strict=single_request)
+            if single_request and response is not None and response.data.get("id") is None:
+                raise GameToolsError(Failure.INVALID_DATA)
 
         try:
-            resolved, avatar = await self._resolve_name(scope, name)
+            resolved, avatar, identity_cap = await self._resolve_name(
+                scope, name, retry=not single_request
+            )
         except GameToolsError as exc:
-            if data is not None and exc.reason is Failure.NOT_FOUND:
+            if response is not None and exc.reason is Failure.NOT_FOUND:
                 raise GameToolsError(Failure.IDENTITY_MISMATCH) from None
             raise
-        if data is None or positive_id(data.get("id")) != resolved.persona_id:
-            data = await self._client.get_json(
-                path, params | {"playerid": str(resolved.persona_id)}
+        if response is None or positive_id(response.data.get("id")) != resolved.persona_id:
+            if single_request and response is not None:
+                raise GameToolsError(Failure.IDENTITY_MISMATCH)
+            response = await self._client.get_response(
+                path, params | {"playerid": str(resolved.persona_id)}, retry=not single_request
             )
-        identity = _verify_identity(data, scope, resolved.persona_id)
+        data = response.data
+        identity = _verify_identity(data, scope, resolved.persona_id, strict=single_request)
         if resolved.user_id is not None:
             if identity.user_id is not None and identity.user_id != resolved.user_id:
                 raise GameToolsError(Failure.IDENTITY_MISMATCH)
@@ -119,4 +173,5 @@ class GameToolsPlayerProvider:
                 identity = resolved
         if avatar is not None and not asset_url(data.get("avatar")):
             data = data | {"avatar": avatar}
-        return data, identity
+        caps = [cap for cap in (identity_cap, response.cache_until) if cap is not None]
+        return JSONResponse(data, min(caps, default=None)), identity

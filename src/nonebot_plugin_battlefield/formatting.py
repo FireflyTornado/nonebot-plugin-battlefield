@@ -1,4 +1,3 @@
-from .bf1 import BF1Stats
 from .bf1_details import (
     ClassStats,
     DetailEntry,
@@ -9,6 +8,7 @@ from .bf1_details import (
     equipment_matches,
     rank_equipment,
 )
+from .bf1_stats import BF1Stats
 from .commands import EQUIPMENT_USAGE
 from .gametools import Failure
 from .names import bilingual_name
@@ -48,10 +48,19 @@ ERROR_MESSAGES = {
     Failure.RATE_LIMITED: "GameTools 查询受到限流，请稍后再试。",
     Failure.API_UNAVAILABLE: "GameTools 暂时不可用，请稍后再试。",
     Failure.INVALID_DATA: "GameTools 返回的战绩数据异常，请稍后再试。",
+    Failure.UNAUTHORIZED: "数据源认证暂时不可用，请联系管理员。",
+    Failure.FORBIDDEN: "数据源暂未授权此查询，请联系管理员。",
+    Failure.UNSUPPORTED: "当前平台没有可用的数据源支持此查询。",
+    Failure.AMBIGUOUS_IDENTITY: "找到多个精确匹配的玩家。请核实后使用 #PersonaID 查询。",
+    Failure.INCOMPLETE_CATEGORY: "当前响应无法验证载具类别汇总。可去掉 --by-category 查询型号。",
     Failure.BUSY: "战绩查询繁忙，请稍后再试。",
 }
 DETAIL_TITLES = {"weapons": "武器", "vehicles": "载具", "classes": "兵种", "modes": "游戏模式"}
 MAX_DETAIL_MESSAGE = 1800
+
+
+def source_label(source: str, used_backup: bool = False) -> str:
+    return f"数据来源 {source}" + ("（备用）" if used_backup else "")
 
 
 def _duration(seconds: int) -> str:
@@ -76,6 +85,7 @@ def format_stats(stats: BF1Stats, platform: str) -> str:
             lines.append(f"{label} {value:,.2f}")
     if stats.win_percent is not None:
         lines.append(f"胜率 {stats.win_percent:.2f}%")
+    lines.append(source_label(stats.source, stats.used_backup))
     return "\n".join(lines)
 
 
@@ -151,6 +161,7 @@ def format_details(
     lines = [f"《战地1》{title}战绩（{platform.upper()}）"]
     if stats.player_name is not None:
         lines.append(f"玩家 {stats.player_name}")
+    lines.append(source_label(stats.source, stats.used_backup))
     if not stats.entries:
         return "\n".join([*lines, f"暂无{title}战绩。"])
     if equipment_name is not None:

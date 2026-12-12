@@ -4,7 +4,14 @@ from datetime import UTC, datetime
 from time import monotonic
 
 from .bf1_details import MAX_DETAIL_ROWS, MAX_EQUIPMENT_NAME, DetailStats, VehicleStats, WeaponStats
-from .bf1_provider import Player, PlayerIdentity, PlayerQueryKind, PlayerScope, PlayerSnapshot
+from .bf1_provider import (
+    Player,
+    PlayerFetchError,
+    PlayerIdentity,
+    PlayerQueryKind,
+    PlayerScope,
+    PlayerSnapshot,
+)
 from .bf1_stats import BF1Stats
 from .bf1_values import asset_url, label, metric, percent_ratio, positive_id, quotient, stat_count
 from .bf_manager import BFManagerClient
@@ -28,7 +35,7 @@ CAREER_SECONDS_KEYS = (
 @dataclass(frozen=True, slots=True)
 class BFManagerProfile:
     identity: PlayerIdentity
-    name: str
+    name: str | None
     avatar_url: str | None
     cache_until: float | None
 
@@ -38,10 +45,13 @@ def _section(data: dict[str, object], name: str) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _verify_identity(data: dict[str, object], scope: PlayerScope, expected: int) -> None:
+def _verify_identity(
+    data: dict[str, object], scope: PlayerScope, expected: int, *, required: bool = True
+) -> None:
     platform = data.get("platform")
-    if positive_id(data.get("persona_id")) != expected or (
-        platform is not None and (not isinstance(platform, str) or platform.casefold() != "pc")
+    if ((required or "persona_id" in data) and positive_id(data.get("persona_id")) != expected) or (
+        "platform" in data
+        and (not isinstance(platform, str) or platform.casefold() != scope.platform)
     ):
         raise GameToolsError(Failure.IDENTITY_MISMATCH)
 
@@ -210,6 +220,9 @@ class BFManagerPlayerProvider:
     def rate_limited(self) -> bool:
         return self._client.rate_limited
 
+    def supports(self, scope: PlayerScope, kind: PlayerQueryKind) -> bool:
+        return scope == PlayerScope("bf1", "pc", self.source) and kind in SUPPORTED_VIEWS
+
     async def resolve_identity(self, scope: PlayerScope, player: Player) -> BFManagerProfile:
         if scope != PlayerScope("bf1", "pc", self.source):
             raise GameToolsError(Failure.UNSUPPORTED)
@@ -254,29 +267,59 @@ class BFManagerPlayerProvider:
         )
 
     async def fetch_player(
-        self, scope: PlayerScope, player: Player, kind: PlayerQueryKind, language: str
+        self,
+        scope: PlayerScope,
+        player: Player,
+        kind: PlayerQueryKind,
+        language: str,
+        *,
+        direct_pid: bool = False,
     ) -> PlayerSnapshot:
-        if kind not in SUPPORTED_VIEWS:
+        if not self.supports(scope, kind):
             raise GameToolsError(Failure.UNSUPPORTED)
-        profile = await self.resolve_identity(scope, player)
-        path = f"bf1/stats/{profile.identity.persona_id}"
-        response = await self._client.get_json(path if kind == "stats" else f"{path}/{kind}")
-        data = response.data
-        if kind == "stats":
-            _verify_identity(_section(data, "summary"), scope, profile.identity.persona_id)
-            if "platform" in data:
-                platform = data["platform"]
-                if platform is not None and (
-                    not isinstance(platform, str) or platform.casefold() != scope.platform
-                ):
-                    raise GameToolsError(Failure.IDENTITY_MISMATCH)
-            result = _career(data, profile)
+        if direct_pid and isinstance(player, int):
+            if positive_id(player) is None:
+                raise GameToolsError(Failure.IDENTITY_MISMATCH)
+            profile = BFManagerProfile(PlayerIdentity(scope, player, None), None, None, None)
         else:
-            _verify_identity(data, scope, profile.identity.persona_id)
-            result = _equipment(data, profile, kind)
+            profile = await self.resolve_identity(scope, player)
+        path = f"bf1/stats/{profile.identity.persona_id}"
+        try:
+            response = await self._client.get_json(path if kind == "stats" else f"{path}/{kind}")
+            result = self._parse_specialty(response.data, profile, kind)
+            if (
+                direct_pid
+                and isinstance(result, BF1Stats)
+                and (result.kills is None or result.deaths is None)
+            ):
+                raise GameToolsError(Failure.INVALID_DATA)
+        except GameToolsError as exc:
+            if direct_pid and isinstance(player, str):
+                raise PlayerFetchError(exc.reason, profile.identity) from None
+            raise
         caps = [cap for cap in (profile.cache_until, response.cache_until) if cap is not None]
         remaining = max(0, min(caps) - monotonic()) if caps else None
         return PlayerSnapshot(profile.identity, result, remaining)
+
+    @staticmethod
+    def _parse_specialty(
+        data: dict[str, object], profile: BFManagerProfile, kind: PlayerQueryKind
+    ) -> BF1Stats | DetailStats:
+        scope, pid = profile.identity.scope, profile.identity.persona_id
+        if kind == "stats":
+            row = _section(data, "summary")
+            _verify_identity(data, scope, pid, required=False)
+        else:
+            row = data
+        if row.get("persona_id") is None:
+            raise GameToolsError(Failure.INVALID_DATA)
+        _verify_identity(row, scope, pid)
+        profile = replace(
+            profile,
+            name=profile.name or label(row.get("display_name")),
+            avatar_url=profile.avatar_url or asset_url(row.get("avatar_url")),
+        )
+        return _career(data, profile) if kind == "stats" else _equipment(data, profile, kind)
 
     async def aclose(self) -> None:
         await self._client.aclose()

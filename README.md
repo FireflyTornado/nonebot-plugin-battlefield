@@ -45,7 +45,7 @@
 
 装备击杀数相同的条目并列，保持上游顺序，下一名次按实际占用的条数计算。截取上限时，并列条目也计入条数。缺少击杀数的有效条目排在零击杀条目之后，且无名次。兵种和模式按上游顺序各最多列 12 项。详细战绩消息最多 1,800 字符，受长度限制时会提示展示条数。
 
-EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTools 核实身份。历史 EAID 会保留。已核实的绑定优先按该平台的 Persona ID 查询。每个「适配器名称 + 发送者用户 ID」可保存一个 EAID，同一个 QQ 用户可跨群聊和私聊使用绑定，不同用户也可以绑定同一个 EAID。匿名群消息可以直接指定玩家查询。EAID 接受 4–16 位英文字母、数字、下划线或连字符，至少含一个字母或数字，大小写按原样保存和查询。 [EA 帮助](https://help.ea.com/en/articles/ea-account/how-to-create-ea-id/)
+EAID 绑定用于快捷查询。保存时校验格式，查询时由实际使用的数据源核实身份，保留用户填写的 EAID。含已核实 Persona ID 的绑定优先直接查询该平台的 PID。每个「适配器名称 + 发送者用户 ID」可保存一个 EAID，同一个 QQ 用户可跨群聊和私聊使用绑定，不同用户也可以绑定同一个 EAID。匿名群消息可以直接指定玩家查询。EAID 接受 4–16 位英文字母、数字、下划线或连字符，至少含一个字母或数字，大小写按原样保存和查询。 [EA 帮助](https://help.ea.com/en/articles/ea-account/how-to-create-ea-id/)
 
 ### 服务器搜索、详情和在线状态
 
@@ -79,7 +79,7 @@ EAID 绑定仅用于快捷查询。保存时校验格式，查询时由 GameTool
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.4.0-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.5.0.dev0-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -105,7 +105,7 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_REQUEST_TIMEOUT` | `8` | 单次 HTTP 尝试整体超时秒数，最长 60 秒，含读取响应。 |
 | `BATTLEFIELD_DEFAULT_PLATFORM` | `pc` | 接受 `pc`、`ps4`、`xboxone`。主机平台的游戏名称可能与 EAID 不同。 |
 | `BATTLEFIELD_DEFAULT_LANGUAGE` | `zh-tw` | GameTools 语言标签。显式配置继续生效。装备、模式与地图优先显示已审核译名，其余繁中用 OpenCC 转简体。 |
-| `BATTLEFIELD_CACHE_TTL` | `60` | 玩家战绩缓存秒数，范围 0–3,600。 |
+| `BATTLEFIELD_CACHE_TTL` | `60` | GameTools 玩家战绩缓存秒数，范围 0–3,600，受上游缓存指令约束。 |
 | `BATTLEFIELD_SERVER_CACHE_TTL` | `10` | 服务器搜索和详情缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_STATUS_CACHE_TTL` | `30` | 在线统计缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_DB_PATH` | `data/battlefield/bindings.sqlite3` | 绑定数据库。相对路径以插件加载时的宿主工作目录为基准。 |
@@ -119,20 +119,23 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_IMAGE_ASSETS_DIR` | 未设置 | 运营者有权使用的本地图像目录。 |
 | `BATTLEFIELD_IMAGE_FONT_PATH` | Wheel 随附 Noto Sans SC | 可指定本地 TTF/OTF。相对路径基准同数据库路径。 |
 
-### bf-manager PC 影子查询
+### PC 战绩数据源
 
-GameTools 继续处理所有正式指令。bf-manager 仅用于显式调用 `BF1Service.shadow_query(player, kind)` 的影子验证，支持 PC 基础战绩、武器和载具查询。影子查询要求显式提供 EAID 或 Persona ID，结果带来源标识。
+现有部署默认使用 GameTools。获准在目标群聊展示数据后，将 `BATTLEFIELD_BF_MANAGER_ENABLED` 设为 `true`，并用宿主的密钥管理方式注入 Key。启用后，PC 基础战绩文字、武器和载具默认优先使用 bf-manager。完整综合图、兵种、模式、服务器和主机平台直接使用 GameTools。图片和文字均标注实际来源，发生回退时标注「备用」。
 
 | 环境变量 | 默认 | 用途 |
 | --- | --- | --- |
-| `BATTLEFIELD_BF_MANAGER_ENABLED` | `false` | 启用显式影子查询。 |
+| `BATTLEFIELD_PRIMARY_PROVIDER` | `bf-manager` | 双源启用时的首选来源。设为 `gametools` 可交换主备顺序。 |
+| `BATTLEFIELD_BF_MANAGER_ENABLED` | `false` | 启用 bf-manager 作为正式 PC 战绩来源。关闭或缺少可用 Key 时使用纯 GameTools。 |
 | `BATTLEFIELD_BF_MANAGER_API_BASE_URL` | `https://bfm.umrbotech.com` | 只接受该站点的 HTTPS 地址，可附 `/api/v1`。 |
 | `BATTLEFIELD_BF_MANAGER_API_KEY` | 未设置 | 从宿主进程环境读取。用服务密钥配置注入，避免写入 NoneBot 的 dotenv 文件，启动调试日志可能记录其内容。 |
 | `BATTLEFIELD_BF_MANAGER_REQUEST_TIMEOUT` | `10` | 每次请求的整体超时秒数，含响应读取。 |
 | `BATTLEFIELD_BF_MANAGER_CACHE_TTL` | `0` | 内存缓存秒数。获得缓存许可后才设为正值，仍服从响应的缓存指令。 |
 | `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_MINUTE` / `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_DAY` | `60` / `2000` | 单进程滚动请求预算。多实例共用 Key 时，按站方额度分配预算。 |
 
-两源各自维护缓存与退避状态，共用 8 个在途查询名额。站方的 `Retry-After` 及剩余额度响应优先约束调用。历史对局列表及详情预留为独立读取能力，后续使用单独的接口和额度。
+双源模式下，每个可用来源至多发出一次对应的战绩 HTTP 请求。已验证的 PID 或含 PID 的 SQLite v2 绑定可直接请求专项。首次通过 EAID 查询时，服务可能另外请求精确搜索和身份反查。玩家身份歧义、PID 或平台冲突会终止查询。装备名称查询支持简体、繁体和英文，英文精确查询在 GameTools 优先请求英文列表。
+
+两源各自维护 256 项来源内战绩缓存与退避状态，共用 8 个在途查询名额。同键查询合并，恢复后按主备顺序重新尝试。站方的 `Retry-After` 和剩余额度响应约束调用，401/403 暂停该来源 5 分钟。缓存上限取运营者配置与有效的响应缓存指令中较短者。历史对局列表及详情保留为后续独立读取能力。
 
 ### 本地装备译名资料库
 
@@ -174,12 +177,12 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 
 明细先采用上游有效数值。数值百分比 `51.84` 和带百分号的 `"51.84%"` 都显示为 `51.84%`。比率字段缺失或为 `null` 时，只在分子、分母可靠且分母大于零的情况下推导。格式化时长可解析天、小时、分钟、秒和小数秒，显示到秒。有效的 `0` 会显示，非法字段会省略。空数组显示暂无战绩。非空数组如果没有任何可解析记录，会提示上游数据异常。
 
-支持 `lang` 的接口默认请求 `zh-tw`。图片和文字使用同一译名流程，优先查内置已审核词条和运营者词表，再用 OpenCC `tw2s` 处理繁中游戏字段。玩家 EAID、服务器名称与描述保持原始内容。装备模型保留原始名称与标识。简繁转换产生同名时，精确查询继续报告歧义。英文全名在繁中结果无匹配时按同一平台、同一 Persona ID 查询 GameTools 英文数据。若稳定装备 ID 或两边均唯一的已知 CDN 图片能确认对应型号，则展示原繁中快照的统计，否则展示该英文快照中的完整目标行。共享图片不用于区分变体。
+支持 `lang` 的接口默认请求 `zh-tw`。图片和文字使用同一译名流程，优先查内置已审核词条和运营者词表，再用 OpenCC `tw2s` 处理繁中游戏字段。玩家 EAID、服务器名称与描述保持原始内容。装备模型保留原始名称与标识，简繁转换产生同名时报告歧义。双源模式的 GameTools 英文全名查询直接使用英文列表，并应用同一词表。纯 GameTools 模式沿用英文回查。共享图片不用于区分变体。
 
 ### 已知上游数据限制
 
 - **改名后的 EAID。** PC 验收样本曾出现新 EAID 返回 404、旧 EAID 仍能查到同一玩家的情况。已绑定并核实 Persona ID 的账号继续按该平台标识查询，也可直接使用 `#PersonaID`。身份无法核实时会提示查询失败，避免把其他玩家的数据挂到绑定上。
-- **Burton LMR 缺行。** 部分 PC 样本的 `/bf1/all/` 与 `/bf1/weapons/` 原始响应同时缺少 Burton LMR Trench 和 Optical。缺行表示当前数据源未提供该记录。译名表用于名称映射，战绩继续以 GameTools 实际返回的行和字段为准。
+- **Burton LMR 覆盖。** GameTools 部分 PC 样本的聚合与武器专项同时缺少 Burton LMR 两个变体。bf-manager 武器专项实测返回战壕型与瞄准镜型，分别保留独立记录。综合图使用 GameTools 聚合的原始覆盖范围。
 - **名称与图像覆盖。** `zh-tw` 的部分条目仍返回英文。多个装备变体可能共用同一图片，名称也可能重复。无法唯一匹配时使用已验证的独立结果或提示歧义；已知错图会按缺图处理。
 - **载具分类与在线统计。** 载具分类汇总依赖同一 PC 响应中的 44 项核对清单，清单缺项或重复时可改查单个型号。在线统计来自 GameTools 的平台采样，可用的地区及总计取决于响应。 [GameTools API](https://api.gametools.network/redoc)
 
@@ -207,7 +210,7 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 
 ## 部署与回退
 
-`0.4.0` 沿用 dev2 和 dev3 的 SQLite v2 绑定库及显式配置。从较早版本升级时，让 pip 安装或校验 OpenCC 依赖。Ubuntu 24.04 部署、OneBot 配置、验证与回退步骤见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
+`0.5.0.dev0` 沿用 0.4.0 的 SQLite v2 绑定库和宿主配置。Ubuntu 24.04 原地升级、验证与回退见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 本地检查与打包
 

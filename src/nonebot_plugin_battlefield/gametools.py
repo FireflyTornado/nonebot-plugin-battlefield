@@ -1,6 +1,7 @@
 import asyncio
 import json
 import math
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import Enum
@@ -13,6 +14,7 @@ from .config import Config
 
 RETRYABLE_STATUS = {500, 502, 503, 504}
 MAX_RESPONSE_BYTES = 512 * 1024
+AUTH_COOLDOWN = 300
 
 
 class Failure(Enum):
@@ -25,6 +27,7 @@ class Failure(Enum):
     RATE_LIMITED = "rate_limited"
     API_UNAVAILABLE = "upstream_unavailable"
     INVALID_DATA = "invalid_data"
+    INCOMPLETE_CATEGORY = "incomplete_category"
     IDENTITY_MISMATCH = "identity_mismatch"
     BUSY = "busy"
 
@@ -33,6 +36,47 @@ class GameToolsError(Exception):
     def __init__(self, reason: Failure) -> None:
         super().__init__(reason.value)
         self.reason = reason
+
+
+class PermissionBackoff:
+    def __init__(self) -> None:
+        self.until = 0.0
+        self.reason = Failure.UNAUTHORIZED
+
+    def check(self) -> None:
+        if monotonic() < self.until:
+            raise GameToolsError(self.reason)
+
+    def observe(self, status: int, source: str) -> None:
+        if status in (401, 403) and monotonic() >= self.until:
+            self.reason = Failure.UNAUTHORIZED if status == 401 else Failure.FORBIDDEN
+            self.until = monotonic() + AUTH_COOLDOWN
+            logger.warning(
+                "[Battlefield] {} HTTP {}，暂停认证探测 {} 秒", source, status, AUTH_COOLDOWN
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class JSONResponse:
+    data: dict[str, object]
+    cache_until: float | None
+
+
+def _header_seconds(value: str) -> int | None:
+    return int(value) if value.isascii() and value.isdecimal() and len(value) <= 10 else None
+
+
+def _cache_until(headers: httpx.Headers) -> float | None:
+    directives = {}
+    for item in headers.get("Cache-Control", "").split(","):
+        name, _, value = item.strip().lower().partition("=")
+        directives[name] = value.strip('"')
+    now = monotonic()
+    if directives.keys() & {"no-store", "no-cache", "private"}:
+        return now
+    maximum = _header_seconds(directives.get("max-age", ""))
+    age = _header_seconds(headers.get("Age", "")) or 0
+    return now + max(0, maximum - age) if maximum is not None else None
 
 
 def _invalid_json_constant(_: str) -> None:
@@ -70,20 +114,28 @@ class GameToolsClient:
             transport=transport,
         )
         self._limited_until = 0.0
+        self._permission = PermissionBackoff()
 
     @property
     def rate_limited(self) -> bool:
         return monotonic() < self._limited_until
 
     async def get_json(self, path: str, params: dict[str, str]) -> dict[str, object]:
-        for attempt in (1, 2):
+        return (await self.get_response(path, params)).data
+
+    async def get_response(
+        self, path: str, params: dict[str, str], *, retry: bool = True
+    ) -> JSONResponse:
+        for attempt in range(1, 3 if retry else 2):
+            self._permission.check()
             if self.rate_limited:
                 raise GameToolsError(Failure.RATE_LIMITED)
             try:
                 async with asyncio.timeout(self.request_timeout):
                     async with self.http.stream("GET", path, params=params) as response:
                         if response.is_success:
-                            return await self._read_json(path, response)
+                            expires = _cache_until(response.headers)
+                            return JSONResponse(await self._read_json(path, response), expires)
             except (TimeoutError, httpx.TimeoutException):
                 failure = Failure.TIMEOUT
                 logger.warning("[Battlefield] GameTools 请求超时 {}（第 {} 次）", path, attempt)
@@ -97,20 +149,25 @@ class GameToolsClient:
                 )
             else:
                 status = response.status_code
+                self._permission.observe(status, "GameTools")
+                self._permission.check()
                 if status == 404:
                     logger.debug("[Battlefield] GameTools 返回 HTTP 404 {}", path)
                     raise GameToolsError(Failure.NOT_FOUND)
                 logger.warning("[Battlefield] GameTools 请求失败 {}（HTTP {}）", path, status)
-                if status == 429:
+                retry_after = response.headers.get("Retry-After")
+                if status == 429 or (status == 503 and retry_after):
                     self._limited_until = max(
                         self._limited_until,
-                        monotonic() + _retry_after(response.headers.get("Retry-After")),
+                        monotonic() + _retry_after(retry_after),
                     )
-                    raise GameToolsError(Failure.RATE_LIMITED)
+                    if status == 429:
+                        raise GameToolsError(Failure.RATE_LIMITED)
+                    raise GameToolsError(Failure.API_UNAVAILABLE)
                 failure = Failure.API_UNAVAILABLE
                 if status not in RETRYABLE_STATUS:
                     break
-            if attempt == 1:
+            if retry and attempt == 1:
                 await asyncio.sleep(0.25)
         raise GameToolsError(failure)
 

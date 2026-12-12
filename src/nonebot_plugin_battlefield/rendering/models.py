@@ -34,6 +34,8 @@ class Identity:
     rank: int | None = None
     seconds_played: int | None = None
     avatar_url: str | None = None
+    source: str = "GameTools"
+    used_backup: bool = False
 
     @classmethod
     def from_stats(cls, stats: BF1Stats | DetailStats) -> "Identity":
@@ -45,8 +47,17 @@ class Identity:
                 stats.rank,
                 stats.seconds_played,
                 stats.avatar_url,
+                stats.source,
+                stats.used_backup,
             )
-        return cls(stats.player_name, stats.platform, stats.queried_at, avatar_url=stats.avatar_url)
+        return cls(
+            stats.player_name,
+            stats.platform,
+            stats.queried_at,
+            avatar_url=stats.avatar_url,
+            source=stats.source,
+            used_backup=stats.used_backup,
+        )
 
 
 @dataclass(frozen=True, slots=True)
