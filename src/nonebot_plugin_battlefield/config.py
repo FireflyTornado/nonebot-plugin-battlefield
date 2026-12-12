@@ -1,10 +1,29 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AnyHttpUrl, BaseModel, Field, field_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, SecretStr, field_validator
+
+BF_MANAGER_HOST = "bfm.umrbotech.com"
+
+
+def trusted_bf_manager_url(url: AnyHttpUrl) -> AnyHttpUrl:
+    if (
+        url.scheme != "https"
+        or url.host != BF_MANAGER_HOST
+        or url.port not in (None, 443)
+        or url.username is not None
+        or url.password is not None
+        or url.query is not None
+        or url.fragment is not None
+        or url.path not in (None, "/", "/api/v1", "/api/v1/")
+    ):
+        raise ValueError("bf-manager 地址须使用受信任的 HTTPS API")
+    return url
 
 
 class Config(BaseModel):
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     battlefield_api_base_url: AnyHttpUrl = AnyHttpUrl("https://api.gametools.network")
     battlefield_connect_timeout: float = Field(default=3, gt=0, le=60)
     battlefield_request_timeout: float = Field(default=8, gt=0, le=60)
@@ -13,6 +32,13 @@ class Config(BaseModel):
     battlefield_cache_ttl: float = Field(default=60, ge=0, le=3600)
     battlefield_server_cache_ttl: float = Field(default=10, ge=0, le=300)
     battlefield_status_cache_ttl: float = Field(default=30, ge=0, le=300)
+    battlefield_bf_manager_enabled: bool = False
+    battlefield_bf_manager_api_base_url: AnyHttpUrl = AnyHttpUrl(f"https://{BF_MANAGER_HOST}")
+    battlefield_bf_manager_api_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
+    battlefield_bf_manager_request_timeout: float = Field(default=10, gt=0, le=60)
+    battlefield_bf_manager_cache_ttl: float = Field(default=0, ge=0, le=3600)
+    battlefield_bf_manager_requests_per_minute: int = Field(default=60, ge=1)
+    battlefield_bf_manager_requests_per_day: int = Field(default=2000, ge=1)
     battlefield_db_path: Path = Path("data/battlefield/bindings.sqlite3")
     battlefield_output_mode: Literal["image", "text"] = "image"
     battlefield_render_workers: int = Field(default=2, ge=1, le=4)
@@ -33,3 +59,8 @@ class Config(BaseModel):
         if url.username or url.password or url.query is not None or url.fragment is not None:
             raise ValueError("API 地址不得包含凭据、查询参数或片段")
         return url
+
+    @field_validator("battlefield_bf_manager_api_base_url")
+    @classmethod
+    def validate_bf_manager_base_url(cls, url: AnyHttpUrl) -> AnyHttpUrl:
+        return trusted_bf_manager_url(url)

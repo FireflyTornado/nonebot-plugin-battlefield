@@ -30,6 +30,7 @@ class PlayerIdentity:
 class PlayerSnapshot:
     identity: PlayerIdentity
     result: PlayerResult
+    cache_ttl_cap: float | None = None
 
 
 class PlayerProvider(Protocol):

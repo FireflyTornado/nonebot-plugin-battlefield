@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from functools import partial
+from os import environ
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -17,6 +18,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
 from nonebot.message import handle_event
+from pydantic import SecretStr
 
 from nonebot_plugin_battlefield.bf1_vehicles import MODEL_ROSTER
 from nonebot_plugin_battlefield.database import BindingDatabase
@@ -136,6 +138,29 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
     async def start_plugin(self) -> None:
         await plugin.module.startup()
         self.addAsyncCleanup(plugin.module.shutdown)
+
+    async def test_shadow_key_is_read_only_from_process_environment_at_startup(self):
+        self.enterContext(
+            patch.object(
+                plugin.module,
+                "config",
+                plugin.module.config.model_copy(
+                    update={
+                        "battlefield_bf_manager_enabled": True,
+                        "battlefield_bf_manager_api_key": SecretStr("ignored-config-token"),
+                    }
+                ),
+            )
+        )
+        with patch.dict(environ, {"BATTLEFIELD_BF_MANAGER_API_KEY": ""}):
+            await self.start_plugin()
+        self.assertIsNone(plugin.module.bf1_service._shadow_provider)
+        await plugin.module.shutdown()
+        with patch.dict(environ, {"BATTLEFIELD_BF_MANAGER_API_KEY": "process-test-token"}):
+            await self.start_plugin()
+        provider = plugin.module.bf1_service._shadow_provider
+        self.assertIsNotNone(provider)
+        self.assertEqual(provider._client._key.get_secret_value(), "process-test-token")
 
     async def test_vehicle_category_command_reuses_model_data(self):
         await self.start_plugin()

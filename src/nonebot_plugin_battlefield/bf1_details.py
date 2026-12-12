@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import ClassVar, Literal
+from typing import Literal
 from urllib.parse import urlsplit
 
 from nonebot import logger
@@ -47,6 +47,7 @@ class WeaponStats:
     reported_accuracy_percent: float | None = field(default=None, compare=False, repr=False)
     reported_headshot_percent: float | None = field(default=None, compare=False, repr=False)
     source_id: str | None = None
+    reported_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,7 @@ class VehicleStats:
     image_url: str | None = None
     source_id: str | None = None
     is_category: bool = False
+    reported_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +102,7 @@ class DetailStats:
     persona_id: int | None = None
     user_id: int | None = None
     avatar_url: str | None = None
-    source: ClassVar[str] = "GameTools"
+    source: str = "GameTools"
 
 
 def _hits_per_kill(value: object, hits: int | None, kills: int | None) -> float | None:

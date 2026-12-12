@@ -1,0 +1,147 @@
+{
+  "identity": {
+    "persona_id": 9000000000701,
+    "display_name": "SamplePlayer"
+  },
+  "career": {
+    "summary": {
+      "persona_id": 9000000000701,
+      "display_name": null,
+      "rank": 98,
+      "sps": 13.301555183396918,
+      "kpm": 0.6563160458942365,
+      "kd": 0.8156441171230029,
+      "wins": 469,
+      "losses": 641,
+      "time_played_seconds": 1255462,
+      "kills": 13733,
+      "deaths": 16837,
+      "skill": 354.86,
+      "infantry_kills": 8601,
+      "vehicle_kills": 5132,
+      "assists": 552,
+      "revives": 1021,
+      "heals": 3344,
+      "repairs": 287,
+      "dogtags": 632,
+      "max_killstreak": 47,
+      "longest_headshot_meters": 299.91,
+      "best_class": "support"
+    },
+    "combat": {
+      "vehicles_destroyed": 1758,
+      "hits": 66760,
+      "shots": 733024,
+      "headshots": 690,
+      "accuracy": 0.09107478063474048,
+      "headshot_rate": 0.050243937959659216
+    },
+    "misc": {
+      "rounds_completed": 1110,
+      "rounds_played": 1814,
+      "completion_rate": 0.6119073869900772
+    },
+    "raw": {
+      "kills": 13733.0,
+      "c___d_g": 16837.0,
+      "c_mwin__roo_g": 469.0,
+      "c_mlos__roo_g": 641.0,
+      "c___kak_g": 552.0,
+      "c___re_g": 1021.0,
+      "c___h_g": 3344.0,
+      "c___r_g": 287.0,
+      "c___dt_g": 632.0,
+      "c___k_ghvs": 47.0,
+      "c___hsd_ghva": 299.91,
+      "score": 16699600.0,
+      "rank": 98.0,
+      "skill": 354.86,
+      "c_as__sa_g": 228346.0,
+      "c_md__sa_g": 110875.0,
+      "c_sp__sa_g": 474679.0,
+      "c_sc__sa_g": 33238.4,
+      "c_tk__sa_g": 121614.0,
+      "c_pt__sa_g": 271378.0,
+      "c_cv__sa_g": 4875.42,
+      "c_kfk__sa_g": 10456.4,
+      "c___roo_g": 1110.0,
+      "c___ro_g": 1814.0,
+      "c___hsh_g": 690.0,
+      "c___sfw_g": 733024.0,
+      "c___shw_g": 66760.0,
+      "c_av__de_g": 1758.0
+    }
+  },
+  "weapons": {
+    "persona_id": 9000000000701,
+    "weapons": [
+      {
+        "name": "M1909 贝内特·梅西耶机枪（望远瞄具）",
+        "category": "轻机枪",
+        "kills": 217,
+        "headshots": 28,
+        "accuracy": 6.045405405405405,
+        "time_seconds": 31918.2
+      },
+      {
+        "name": "伯顿 LMR（瞄准镜）",
+        "category": "轻机枪",
+        "kills": 756,
+        "headshots": 78,
+        "accuracy": 8.593539962361255,
+        "time_seconds": 79682.2,
+        "image": "https://bfm.umrbotech.com/bf1/weapons/WinchesterBurton-fixture.png"
+      },
+      {
+        "name": "伯顿 LMR（壕沟）",
+        "category": "轻机枪",
+        "kills": 1342,
+        "headshots": 113,
+        "accuracy": 12.231057062675397,
+        "time_seconds": 81037.3,
+        "image": "https://bfm.umrbotech.com/bf1/weapons/WinchesterBurton-fixture.png"
+      },
+      {
+        "name": "Model 10-A（原厂）",
+        "category": "霰弹枪",
+        "kills": 2,
+        "headshots": null,
+        "accuracy": 180.0,
+        "time_seconds": 60.8
+      }
+    ]
+  },
+  "vehicles": {
+    "persona_id": 9000000000701,
+    "vehicles": [
+      {
+        "name": "哈尔伯施塔特 CL.II 攻击机",
+        "category": "攻击机",
+        "kills": 452,
+        "time_seconds": 40265.6,
+        "destroyed": 132
+      },
+      {
+        "name": "布里斯托 F2.B 攻击机",
+        "category": "攻击机",
+        "kills": 698,
+        "time_seconds": 96774.4,
+        "destroyed": 266
+      },
+      {
+        "name": "A.E.F 2-A2 攻击机",
+        "category": "攻击机",
+        "kills": 115,
+        "time_seconds": 10926.2,
+        "destroyed": 13
+      },
+      {
+        "name": "Rumpler C.I 攻击机",
+        "category": "攻击机",
+        "kills": 729,
+        "time_seconds": 87669.9,
+        "destroyed": 242
+      }
+    ]
+  }
+}

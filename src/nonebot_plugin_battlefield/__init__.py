@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from importlib.metadata import PackageNotFoundError, version
+from os import getenv
 from typing import TYPE_CHECKING
 
 from nonebot import get_driver, get_plugin_config, logger, on_command
@@ -17,7 +18,7 @@ from nonebot.matcher import Matcher
 from nonebot.params import CommandArg
 from nonebot.plugin import PluginMetadata
 from nonebot.rule import is_type
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from .bf1 import BF1Service, BF1Stats, InvalidPersonaID, NoBinding
 from .bf1_aggregate import BF1Aggregate
@@ -97,7 +98,14 @@ async def startup() -> None:
         installed_version = "源码（无安装版本元数据）"
     logger.info("[Battlefield] 加载版本 {}", installed_version)
     try:
-        bf1_service = BF1Service(GameToolsClient(config), None, config)
+        query_config = config
+        if config.battlefield_bf_manager_enabled:
+            # NoneBot may dump its dotenv configuration before plugins are loaded.
+            key = getenv("BATTLEFIELD_BF_MANAGER_API_KEY")
+            query_config = config.model_copy(
+                update={"battlefield_bf_manager_api_key": SecretStr(key) if key else None}
+            )
+        bf1_service = BF1Service(GameToolsClient(config), None, query_config)
     except ValueError as exc:
         logger.error("[Battlefield] 查询服务初始化失败（{}）", type(exc).__name__)
     if _image_config.battlefield_output_mode == "image":

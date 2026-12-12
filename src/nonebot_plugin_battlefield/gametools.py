@@ -16,6 +16,10 @@ MAX_RESPONSE_BYTES = 512 * 1024
 
 
 class Failure(Enum):
+    UNAUTHORIZED = "unauthorized"
+    FORBIDDEN = "forbidden"
+    UNSUPPORTED = "unsupported"
+    AMBIGUOUS_IDENTITY = "ambiguous_identity"
     NOT_FOUND = "not_found"
     TIMEOUT = "timeout"
     RATE_LIMITED = "rate_limited"

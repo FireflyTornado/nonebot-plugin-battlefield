@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field, fields
 from datetime import datetime
-from typing import ClassVar
 
 from nonebot import logger
 
@@ -63,7 +62,9 @@ class BF1Stats:
     bonus_score: int | None = None
     squad_score: int | None = None
     queried_at: datetime | None = field(default=None, compare=False)
-    source: ClassVar[str] = "GameTools"
+    source: str = "GameTools"
+    rounds_completed: int | None = None
+    vehicles_destroyed: int | None = None
 
     @property
     def rank_progress_percent(self) -> float | None:
@@ -82,6 +83,9 @@ _METADATA = {
     "rank_progress_target",
     "best_class",
     "queried_at",
+    "source",
+    "rounds_completed",
+    "vehicles_destroyed",
 }
 _STAT_FIELDS = tuple(item.name for item in fields(BF1Stats) if item.name not in _METADATA)
 

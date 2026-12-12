@@ -119,6 +119,21 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_IMAGE_ASSETS_DIR` | 未设置 | 运营者有权使用的本地图像目录。 |
 | `BATTLEFIELD_IMAGE_FONT_PATH` | Wheel 随附 Noto Sans SC | 可指定本地 TTF/OTF。相对路径基准同数据库路径。 |
 
+### bf-manager PC 影子查询
+
+GameTools 继续处理所有正式指令。bf-manager 仅用于显式调用 `BF1Service.shadow_query(player, kind)` 的影子验证，支持 PC 基础战绩、武器和载具查询。影子查询要求显式提供 EAID 或 Persona ID，结果带来源标识。
+
+| 环境变量 | 默认 | 用途 |
+| --- | --- | --- |
+| `BATTLEFIELD_BF_MANAGER_ENABLED` | `false` | 启用显式影子查询。 |
+| `BATTLEFIELD_BF_MANAGER_API_BASE_URL` | `https://bfm.umrbotech.com` | 只接受该站点的 HTTPS 地址，可附 `/api/v1`。 |
+| `BATTLEFIELD_BF_MANAGER_API_KEY` | 未设置 | 从宿主进程环境读取。用服务密钥配置注入，避免写入 NoneBot 的 dotenv 文件，启动调试日志可能记录其内容。 |
+| `BATTLEFIELD_BF_MANAGER_REQUEST_TIMEOUT` | `10` | 每次请求的整体超时秒数，含响应读取。 |
+| `BATTLEFIELD_BF_MANAGER_CACHE_TTL` | `0` | 内存缓存秒数。获得缓存许可后才设为正值，仍服从响应的缓存指令。 |
+| `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_MINUTE` / `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_DAY` | `60` / `2000` | 单进程滚动请求预算。多实例共用 Key 时，按站方额度分配预算。 |
+
+两源各自维护缓存与退避状态，共用 8 个在途查询名额。站方的 `Retry-After` 及剩余额度响应优先约束调用。历史对局列表及详情预留为独立读取能力，后续使用单独的接口和额度。
+
 ### 本地装备译名资料库
 
 内置第 1 版词表记录已核对的公开称谓、来源和查询别名。运营者可从与 Wheel 对应的源码检出 [生成工具](scripts/prepare_bf1_catalog.py)，使用获准处理的本地 JSON 或人工审核 TSV 构建扩展词表。生成器以同一 Persona ID 和 User ID 下的双语响应做交叉核对，使用实际装备标识或统计及素材字段匹配武器变体，地图用两语种共有的地图封面路径。来源未提供译名、身份不能唯一确定或字段已变动时需查证后补录。完整游戏本地化包的导出和再分发权限尚未确认，Wheel 仅随附内置的小型词表。 [GameTools ReDoc](https://api.gametools.network/redoc) · [OpenCC](https://github.com/BYVoid/OpenCC) · [EA 内容政策](https://help.ea.com/en/articles/security-and-rules/ea-content-policy/)
