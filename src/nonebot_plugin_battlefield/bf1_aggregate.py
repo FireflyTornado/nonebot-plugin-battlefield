@@ -57,10 +57,14 @@ def _parse_section(kind: DetailKind, data: dict[str, object], stats: BF1Stats) -
 
 
 def parse_aggregate(
-    data: dict[str, object], *, platform: str | None = None, queried_at: datetime | None = None
+    data: dict[str, object],
+    *,
+    platform: str | None = None,
+    queried_at: datetime | None = None,
+    require_name: bool = True,
 ) -> BF1Aggregate:
     stats = parse_stats(data, platform=platform, queried_at=queried_at)
-    if stats.player_name is None:
+    if require_name and stats.player_name is None:
         logger.warning("[Battlefield] BF1 聚合响应缺少玩家名称")
         raise GameToolsError(Failure.INVALID_DATA)
     return BF1Aggregate(

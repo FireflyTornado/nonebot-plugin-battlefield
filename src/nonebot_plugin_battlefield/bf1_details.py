@@ -19,7 +19,7 @@ from .bf1_values import (
     stat_count,
     win_ratio,
 )
-from .gametools import Failure, GameToolsError
+from .gametools import Failure, FailureCause, GameToolsError
 from .names import class_name, matches_name
 
 DetailKind = Literal["weapons", "vehicles", "classes", "modes"]
@@ -252,6 +252,8 @@ def parse_details(
     career_seconds: int | None = None,
 ) -> DetailStats:
     key, parse = PARSERS[kind]
+    if key not in data:
+        raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.MISSING)
     rows = data.get(key)
     if not isinstance(rows, list) or len(rows) > MAX_DETAIL_ROWS:
         logger.warning("[Battlefield] BF1 {} 列表结构无效或超出长度限制", kind)

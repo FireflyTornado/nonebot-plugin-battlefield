@@ -4,11 +4,13 @@ from collections import deque
 from time import monotonic
 
 import httpx
+from nonebot import logger
 
 from .config import BF_MANAGER_HOST, Config, trusted_bf_manager_url
 from .gametools import (
     MAX_RESPONSE_BYTES,
     Failure,
+    FailureCause,
     GameToolsError,
     JSONResponse,
     PermissionBackoff,
@@ -22,7 +24,9 @@ STATUS_FAILURES = {
     401: Failure.UNAUTHORIZED,
     403: Failure.FORBIDDEN,
     404: Failure.NOT_FOUND,
+    405: Failure.UNSUPPORTED,
     429: Failure.RATE_LIMITED,
+    501: Failure.UNSUPPORTED,
 }
 
 
@@ -93,6 +97,7 @@ class BFManagerClient:
             raise GameToolsError(Failure.FORBIDDEN)
         secret = self._key.get_secret_value()
         request.headers["X-API-Key"] = secret
+        logger.debug("[Battlefield] event=upstream_request source=bf-manager endpoint={}", url.path)
         for _, _, issued in self._windows:
             issued.append(now)
 
@@ -104,7 +109,8 @@ class BFManagerClient:
                     self._permission.observe(response.status_code, "bf-manager")
                     if response.status_code != 200:
                         raise GameToolsError(
-                            STATUS_FAILURES.get(response.status_code, Failure.API_UNAVAILABLE)
+                            STATUS_FAILURES.get(response.status_code, Failure.API_UNAVAILABLE),
+                            cause=FailureCause.HTTP,
                         )
                     cache_until = _cache_until(response.headers)
                     data = await self._read_json(response, secret)
@@ -114,7 +120,7 @@ class BFManagerClient:
         except (TimeoutError, httpx.TimeoutException):
             raise GameToolsError(Failure.TIMEOUT) from None
         except httpx.HTTPError:
-            raise GameToolsError(Failure.API_UNAVAILABLE) from None
+            raise GameToolsError(Failure.API_UNAVAILABLE, cause=FailureCause.NETWORK) from None
 
     def _observe_limit(self, response: httpx.Response) -> None:
         headers = response.headers
@@ -139,14 +145,14 @@ class BFManagerClient:
             body.extend(chunk)
         try:
             data = json.loads(body, parse_constant=_invalid_json_constant)
-            if (
-                not isinstance(data, dict)
-                or "error" in data
-                or json.dumps(secret)[1:-1] in json.dumps(data, allow_nan=False)
+            if not isinstance(data, dict) or json.dumps(secret)[1:-1] in json.dumps(
+                data, allow_nan=False
             ):
                 raise ValueError
         except (ValueError, RecursionError):
             raise GameToolsError(Failure.INVALID_DATA) from None
+        if data.get("error") or data.get("errors"):
+            raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.API)
         return data
 
     async def aclose(self) -> None:

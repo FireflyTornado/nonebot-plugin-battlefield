@@ -98,6 +98,8 @@ class ServerResults:
     platform: str
     servers: tuple[ServerSummary, ...]
     queried_at: datetime | None = field(default=None, compare=False)
+    source: str = "GameTools"
+    used_backup: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +127,8 @@ class ServerDetails:
     rotation_truncated: bool
     settings_truncated: bool
     queried_at: datetime | None = field(default=None, compare=False)
+    source: str = "GameTools"
+    used_backup: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +153,8 @@ class OnlineStatus:
     platform: str
     total: StatusCounts | None
     regions: tuple[RegionStatus, ...]
+    source: str = "GameTools"
+    used_backup: bool = False
 
 
 ServerResult = ServerResults | ServerDetails | OnlineStatus

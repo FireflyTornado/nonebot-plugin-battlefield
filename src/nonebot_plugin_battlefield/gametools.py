@@ -23,6 +23,7 @@ class Failure(Enum):
     UNSUPPORTED = "unsupported"
     AMBIGUOUS_IDENTITY = "ambiguous_identity"
     NOT_FOUND = "not_found"
+    NAME_UNVERIFIED = "name_unverified"
     TIMEOUT = "timeout"
     RATE_LIMITED = "rate_limited"
     API_UNAVAILABLE = "upstream_unavailable"
@@ -32,10 +33,19 @@ class Failure(Enum):
     BUSY = "busy"
 
 
+class FailureCause(Enum):
+    NETWORK = "network_error"
+    HTTP = "http_error"
+    API = "api_error"
+    STRUCTURE = "invalid_structure"
+    MISSING = "missing_required_data"
+
+
 class GameToolsError(Exception):
-    def __init__(self, reason: Failure) -> None:
+    def __init__(self, reason: Failure, *, cause: FailureCause | None = None) -> None:
         super().__init__(reason.value)
         self.reason = reason
+        self.cause = cause or (FailureCause.STRUCTURE if reason is Failure.INVALID_DATA else None)
 
 
 class PermissionBackoff:
@@ -130,6 +140,12 @@ class GameToolsClient:
             self._permission.check()
             if self.rate_limited:
                 raise GameToolsError(Failure.RATE_LIMITED)
+            cause = None
+            logger.debug(
+                "[Battlefield] event=upstream_request source=gametools endpoint={} attempt={}",
+                path,
+                attempt,
+            )
             try:
                 async with asyncio.timeout(self.request_timeout):
                     async with self.http.stream("GET", path, params=params) as response:
@@ -141,6 +157,7 @@ class GameToolsClient:
                 logger.warning("[Battlefield] GameTools 请求超时 {}（第 {} 次）", path, attempt)
             except httpx.RequestError as exc:
                 failure = Failure.API_UNAVAILABLE
+                cause = FailureCause.NETWORK
                 logger.warning(
                     "[Battlefield] GameTools 网络请求失败 {}（{}，第 {} 次）",
                     path,
@@ -153,7 +170,9 @@ class GameToolsClient:
                 self._permission.check()
                 if status == 404:
                     logger.debug("[Battlefield] GameTools 返回 HTTP 404 {}", path)
-                    raise GameToolsError(Failure.NOT_FOUND)
+                    raise GameToolsError(Failure.NOT_FOUND, cause=FailureCause.HTTP)
+                if status in (405, 501):
+                    raise GameToolsError(Failure.UNSUPPORTED, cause=FailureCause.HTTP)
                 logger.warning("[Battlefield] GameTools 请求失败 {}（HTTP {}）", path, status)
                 retry_after = response.headers.get("Retry-After")
                 if status == 429 or (status == 503 and retry_after):
@@ -163,13 +182,14 @@ class GameToolsClient:
                     )
                     if status == 429:
                         raise GameToolsError(Failure.RATE_LIMITED)
-                    raise GameToolsError(Failure.API_UNAVAILABLE)
+                    raise GameToolsError(Failure.API_UNAVAILABLE, cause=FailureCause.HTTP)
                 failure = Failure.API_UNAVAILABLE
+                cause = FailureCause.HTTP
                 if status not in RETRYABLE_STATUS:
                     break
             if retry and attempt == 1:
                 await asyncio.sleep(0.25)
-        raise GameToolsError(failure)
+        raise GameToolsError(failure, cause=cause)
 
     @staticmethod
     async def _read_json(path: str, response: httpx.Response) -> dict[str, object]:
@@ -186,9 +206,11 @@ class GameToolsClient:
             data = json.loads(body, parse_constant=_invalid_json_constant)
         except (ValueError, RecursionError):
             data = None
-        if not isinstance(data, dict) or data.get("errors"):
+        if not isinstance(data, dict):
             logger.warning("[Battlefield] GameTools 返回无效 JSON 对象 {}", path)
             raise GameToolsError(Failure.INVALID_DATA)
+        if data.get("errors") or data.get("error"):
+            raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.API)
         return data
 
     async def aclose(self) -> None:

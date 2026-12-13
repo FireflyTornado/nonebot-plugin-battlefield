@@ -1,11 +1,11 @@
-# 0.5.0.dev1 Ubuntu 原地升级与回退
+# 0.5.0.dev2 Ubuntu 原地升级与回退
 
 ## 安装和升级
 
-在 Ubuntu 24.04 上使用实际运行 NoneBot 的 Python 3.11 或更新版本。停止 Bot，备份配置及 SQLite 绑定库。若使用 WAL，将与数据库同目录的 WAL 一起备份，或用 SQLite 在线备份创建一致副本。保留正在使用的 dev0 或 0.4.0 Wheel，沿用原虚拟环境、OneBot V11 连接和工作目录。
+在 Ubuntu 24.04 上使用实际运行 NoneBot 的 Python 3.11 或更新版本。停止 Bot，备份配置及 SQLite 绑定库。若使用 WAL，将与数据库同目录的 WAL 一起备份，或用 SQLite 在线备份创建一致副本。保留正在使用的 dev1 Wheel，沿用原虚拟环境、OneBot V11 连接和工作目录。
 
 ```sh
-python -m pip install --upgrade ./nonebot_plugin_battlefield-0.5.0.dev1-py3-none-any.whl
+python -m pip install --upgrade ./nonebot_plugin_battlefield-0.5.0.dev2-py3-none-any.whl
 python -m pip check
 ```
 
@@ -20,18 +20,18 @@ python -m pip check
 - `BATTLEFIELD_OUTPUT_MODE` 可在全局设为 `text`，图片指令也可按次使用 `--text`。图片模式默认 2 个渲染线程和 8 个等待名额。
 - `BATTLEFIELD_REMOTE_IMAGES` 默认关闭。将有权使用的海报、头像和其他素材放入配置的本地目录。启用远程图片时，为每个实例配置独立的缓存目录。
 - `BATTLEFIELD_NAME_CATALOG_PATH` 可指向本地已审核译名表。实际 `.env`、绑定数据库、缓存、素材及生成的词表应留在宿主数据目录。API 原始快照和评审图使用本地忽略目录，源码仓库仅保留脱敏回归 fixture。
-- 首次重启可沿用原配置，以纯 GameTools 验证查询。确认授权覆盖实际群聊后，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=true`。通过 systemd 的受限环境文件或宿主密钥工具将 `BATTLEFIELD_BF_MANAGER_API_KEY` 注入进程。密钥环境文件应由服务管理者保管，权限设为 `0600`，与 NoneBot dotenv 分开。
+- 首次重启可沿用原配置，以纯 GameTools 验证查询。确认授权覆盖实际群聊后，在宿主的 `.env` 中设置 `BATTLEFIELD_BF_MANAGER_ENABLED=true` 和 `BATTLEFIELD_BF_MANAGER_API_KEY`。MC-QQ-Tools 使用 `bot/.env`。在 Ubuntu 将含 Key 的文件权限设为 `0600`。普通 NoneBot 使用该方式时须让启动日志保持 `INFO` 或更高，并确保自定义日志输出也过滤启动配置。也可继续通过 systemd 环境文件或宿主密钥工具注入，同名进程环境变量优先。
 - 主备顺序用 `BATTLEFIELD_PRIMARY_PROVIDER` 设置。bf-manager 缓存默认 0，正值以站方许可为准。按实际配额配置每分钟和每日预算，多个实例共用同一 Key 时须分配额度。
 - 获准分层缓存后可分别设置 `BATTLEFIELD_BF_MANAGER_IDENTITY_CACHE_TTL` 和 `BATTLEFIELD_BF_MANAGER_PROFILE_CACHE_TTL`。获准持久化身份后再开启 `BATTLEFIELD_BF_MANAGER_PERSIST_BINDINGS=true`。启用时，插件为已有数据库生成同目录的 `<库文件名>.v2-*.backup`，检查备份完整性，并在同一事务内建立证据扩展及触发器。原有表和 SQLite `user_version=2` 继续使用。
 
 ## 验证与回退
 
-1. 重启后核对版本号和启用的来源。用现有绑定及经核实的 `#PersonaID` 分别运行 `/bf1 stats` 和 `/bf1 stats --text`，核对来源标识。
-2. 在 QQ 检查武器与载具的 5/10 项列表、兵种海报及服务器视图。启用 bf-manager 后，可用已知有 Burton LMR 的玩家验证两种变体。
-3. 如需临时停用 bf-manager，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=false` 并重启。回退版本时先停 Bot 并备份当前绑定库，再安装保留的 dev0 或 0.4.0 Wheel。保留当前 SQLite 文件可继续使用升级后的 EAID 与 GameTools PID。dev0 和 0.4.0 会读取原绑定表；重新升级 dev1 后可按授权配置复用仍符合条件的 bf-manager 证据。
+1. 重启后核对版本号与主备顺序。选一个已绑定且改名的玩家，分别用当前 EAID、旧 EAID 和 `#PersonaID` 查 `stats`、`weapons`、`vehicles`、`classes` 及 `modes`，核对 PID、图文结果及来源标识。
+2. 在 QQ 验证武器与载具的 5/10 项列表、综合图、兵种海报、服务器搜索及地图轮换、设置和在线概览。再检查一次 PS4 或 Xbox One 查询的 GameTools 能力回退。启用 bf-manager 后可用已知玩家验证两种 Burton LMR 变体。
+3. 如需临时停用 bf-manager，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=false` 并重启。回退版本时先停 Bot 并备份当前绑定库，再安装保留的 dev1 Wheel。dev1 可继续使用同一 SQLite v2 文件及其中的绑定证据。
 
 ```sh
-python -m pip install --force-reinstall --no-deps ./nonebot_plugin_battlefield-0.5.0.dev0-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./nonebot_plugin_battlefield-0.5.0.dev1-py3-none-any.whl
 python -m pip check
 ```
 

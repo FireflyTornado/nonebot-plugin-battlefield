@@ -99,9 +99,10 @@ async def startup() -> None:
     logger.info("[Battlefield] 加载版本 {}", installed_version)
     try:
         query_config = config
-        if config.battlefield_bf_manager_enabled:
-            # NoneBot may dump its dotenv configuration before plugins are loaded.
-            key = getenv("BATTLEFIELD_BF_MANAGER_API_KEY")
+        if (
+            config.battlefield_bf_manager_enabled
+            and (key := getenv("BATTLEFIELD_BF_MANAGER_API_KEY")) is not None
+        ):
             query_config = config.model_copy(
                 update={"battlefield_bf_manager_api_key": SecretStr(key) if key else None}
             )
@@ -270,7 +271,12 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
     except sqlite3.Error as exc:
         logger.error("[Battlefield] 战绩查询读取绑定失败（{}）", type(exc).__name__)
         await bf1_command.finish(DB_UNAVAILABLE)
-    if query.by_category and not service.uses_provider_routing:
+    if (
+        query.by_category
+        and not service.uses_provider_routing
+        and isinstance(result, DetailStats)
+        and result.entries
+    ):
         result = summarize_vehicles(result)
         if result is None:
             await bf1_command.finish(
@@ -315,13 +321,15 @@ async def _handle_server_query(
         if reason is Failure.NOT_FOUND and isinstance(query, ServerQuery):
             reply = "在当前平台无法查询该 GameID，服务器可能已关闭或 GameID 已失效。请重新搜索。"
         elif reason is Failure.INVALID_DATA:
-            reply = "GameTools 返回的服务器数据异常，请稍后再试。"
+            reply = "服务器数据异常，请稍后再试。"
         elif reason is Failure.BUSY:
             reply = "战地查询繁忙，请稍后再试。"
         else:
             reply = ERROR_MESSAGES[
                 Failure.API_UNAVAILABLE if reason is Failure.NOT_FOUND else reason
             ]
+            if service.uses_provider_routing:
+                reply = reply.replace("GameTools", "服务器数据源")
         await bf1_command.finish(reply)
     if images is not None:
         from .rendering.models import Card, SearchCard, ServerCard

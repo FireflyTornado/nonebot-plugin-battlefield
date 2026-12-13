@@ -1,6 +1,9 @@
 import math
 import re
+from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
+
+from nonebot import logger
 
 MAX_INT64 = (1 << 63) - 1
 TIME_PLAYED = re.compile(
@@ -98,3 +101,28 @@ def per_minute(value: object, total: int | None, seconds: int | None) -> float |
     if value is None:
         return quotient(total, seconds, scale=60)
     return metric(value)
+
+
+def log_field_issues(
+    source: str,
+    view: str,
+    rows: Iterable[dict],
+    validators: dict[str, Callable[[object], object]],
+) -> None:
+    missing: dict[str, int] = {}
+    invalid: dict[str, int] = {}
+    for row in rows:
+        for field, validate in validators.items():
+            value = row.get(field)
+            if value is None:
+                missing[field] = missing.get(field, 0) + 1
+            elif validate(value) is None:
+                invalid[field] = invalid.get(field, 0) + 1
+    if missing or invalid:
+        logger.debug(
+            "[Battlefield] event=field_issues source={} view={} missing={} invalid={}",
+            source,
+            view,
+            missing,
+            invalid,
+        )

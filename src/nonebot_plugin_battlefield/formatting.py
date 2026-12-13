@@ -44,6 +44,7 @@ DB_UNAVAILABLE = "战地插件的账户数据库暂时不可用，请稍后再�
 ERROR_MESSAGES = {
     Failure.IDENTITY_MISMATCH: "无法核实返回的玩家身份。请核对 EAID，或使用已核实的 #PersonaID 查询。",
     Failure.NOT_FOUND: "在当前平台找不到该《战地1》玩家，请检查 EAID 或 Persona ID。",
+    Failure.NAME_UNVERIFIED: "名称索引未能核实该 EAID，请核对名称或使用 #PersonaID 查询。",
     Failure.TIMEOUT: "GameTools 查询超时，请稍后再试。",
     Failure.RATE_LIMITED: "GameTools 查询受到限流，请稍后再试。",
     Failure.API_UNAVAILABLE: "GameTools 暂时不可用，请稍后再试。",

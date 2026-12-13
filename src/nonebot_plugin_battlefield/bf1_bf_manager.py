@@ -3,22 +3,56 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from time import monotonic, time
 
-from .bf1_details import MAX_DETAIL_ROWS, MAX_EQUIPMENT_NAME, DetailStats, VehicleStats, WeaponStats
+from .bf1_aggregate import BF1Aggregate, DetailSection, SectionState
+from .bf1_bf_manager_servers import parse_bf_manager_server, server_endpoint
+from .bf1_details import (
+    MAX_DETAIL_ROWS,
+    MAX_EQUIPMENT_NAME,
+    DetailStats,
+    VehicleStats,
+    WeaponStats,
+    parse_details,
+)
 from .bf1_provider import (
     Player,
     PlayerIdentity,
     PlayerQueryKind,
+    PlayerResult,
     PlayerScope,
     PlayerSnapshot,
 )
+from .bf1_servers import ServerKind, ServerResult
 from .bf1_stats import BF1Stats
-from .bf1_values import asset_url, label, metric, percent_ratio, positive_id, quotient, stat_count
+from .bf1_values import (
+    asset_url,
+    label,
+    log_field_issues,
+    metric,
+    percent_ratio,
+    positive_id,
+    quotient,
+    stat_count,
+)
 from .bf_manager import BFManagerClient
 from .bindings import validate_eaid
-from .gametools import Failure, GameToolsError
+from .gametools import Failure, FailureCause, GameToolsError
 
 BF_MANAGER_SOURCE = "bf-manager"
 SUPPORTED_VIEWS = frozenset({"stats", "weapons", "vehicles"})
+CAREER_VIEWS = frozenset({"stats", "all", "classes", "modes"})
+CLASS_COUNTERS = dict(
+    assault="as", medic="md", support="sp", scout="sc", tanker="tk", pilot="pt", cavalry="cv"
+)
+MODE_COUNTERS = {
+    "conquest": ("Conquest", "mgc", "sc_conquest"),
+    "operations": ("Operations", "mgb", "sc_operations"),
+    "rush": ("Rush", "mgr", "sc_rush"),
+    "frontlines": ("Frontlines", "mgf", "sc_tugofwar"),
+    "domination": ("Domination", "mgdo", "sc_domination"),
+    "war_pigeons": ("War Pigeons", "Poss", "sc_possession"),
+    "team_deathmatch": ("Team Deathmatch", "mgtd", "sc_deathmatch"),
+    "air_assault": ("Air Assault", "mgaas", None),
+}
 CAREER_SECONDS_KEYS = (
     "c_as__sa_g",
     "c_md__sa_g",
@@ -140,9 +174,17 @@ def _career(data: dict[str, object], profile: BFManagerProfile) -> BF1Stats:
 def _equipment(
     data: dict[str, object], profile: BFManagerProfile, kind: PlayerQueryKind
 ) -> DetailStats:
-    rows = data.get(kind)
+    if kind not in data:
+        raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.MISSING)
+    rows = data[kind]
     if not isinstance(rows, list) or len(rows) > MAX_DETAIL_ROWS:
         raise GameToolsError(Failure.INVALID_DATA)
+    log_field_issues(
+        BF_MANAGER_SOURCE,
+        kind,
+        (row for row in rows if isinstance(row, dict)),
+        {"name": label, "image": asset_url, "kills": stat_count, "time_seconds": metric},
+    )
     items: list[WeaponStats | VehicleStats] = []
     for row in rows:
         if (
@@ -191,6 +233,17 @@ def _equipment(
             )
     if rows and not items:
         raise GameToolsError(Failure.INVALID_DATA)
+    if items and not any(
+        value is not None
+        for item in items
+        for value in (
+            item.kills,
+            item.reported_seconds,
+            item.headshot_kills if isinstance(item, WeaponStats) else item.destroyed,
+            item.accuracy_percent if isinstance(item, WeaponStats) else None,
+        )
+    ):
+        raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.MISSING)
     identities = Counter(item.source_id.casefold() for item in items if item.source_id)
     return DetailStats(
         kind,
@@ -210,6 +263,102 @@ def _equipment(
     )
 
 
+def _career_detail(
+    data: dict[str, object],
+    profile: BFManagerProfile,
+    kind: PlayerQueryKind,
+    *,
+    seconds: int | None,
+    queried_at: datetime,
+) -> DetailStats:
+    field, target = ("soldiers", "classes") if kind == "classes" else ("modes", "gamemodes")
+    rows = data.get(field)
+    if field not in data:
+        raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.MISSING)
+    if not isinstance(rows, list) or len(rows) > MAX_DETAIL_ROWS:
+        raise GameToolsError(Failure.INVALID_DATA)
+    raw = data.get("raw")
+
+    def known(row: dict, key: str, counter: str) -> object:
+        return (
+            row.get(key)
+            if not isinstance(raw, dict) or metric(raw.get(counter)) is not None
+            else None
+        )
+
+    mapped: list[dict] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            mapped.append({})
+            continue
+        if kind == "classes":
+            name = label(row.get("class"))
+            if name is None:
+                mapped.append({})
+                continue
+            code = CLASS_COUNTERS.get(name.casefold())
+            mapped.append(
+                {
+                    "className": name,
+                    "kills": known(row, "kills", f"c_{code}__ks_g") if code else row.get("kills"),
+                    "score": known(row, "score", f"sc_{name.casefold()}")
+                    if code
+                    else row.get("score"),
+                    "secondsPlayed": known(row, "time_seconds", f"c_{code}__sa_g")
+                    if code
+                    else row.get("time_seconds"),
+                }
+            )
+        else:
+            name = label(row.get("mode"))
+            display, code, score_key = MODE_COUNTERS.get(name or "", (name, None, None))
+            wins = known(row, "wins", f"c_mwin_{code}_roo_g") if code else row.get("wins")
+            losses = known(row, "losses", f"c_mlos_{code}_roo_g") if code else row.get("losses")
+            mapped.append(
+                {
+                    "gamemodeName": display,
+                    "wins": wins,
+                    "losses": losses,
+                    "score": known(row, "score", score_key) if score_key else row.get("score"),
+                    "winPercent": _percent_from_ratio(row.get("win_rate"))
+                    if wins is not None and losses is not None
+                    else None,
+                }
+            )
+    result = parse_details(
+        "classes" if kind == "classes" else "modes",
+        {
+            target: mapped,
+            "id": profile.identity.persona_id,
+            "userName": profile.name,
+            "avatar": profile.avatar_url,
+        },
+        platform=profile.identity.scope.platform,
+        queried_at=queried_at,
+        career_seconds=seconds,
+    )
+    return replace(result, source=BF_MANAGER_SOURCE)
+
+
+def _career_section(
+    data: dict[str, object],
+    profile: BFManagerProfile,
+    stats: BF1Stats,
+    kind: PlayerQueryKind,
+    queried_at: datetime,
+) -> DetailSection:
+    try:
+        detail = _career_detail(
+            data, profile, kind, seconds=stats.seconds_played, queried_at=queried_at
+        )
+    except GameToolsError as exc:
+        state = SectionState.MISSING if exc.cause is FailureCause.MISSING else SectionState.INVALID
+        return DetailSection(state)
+    if detail.skipped_rows:
+        return DetailSection(SectionState.PARTIAL, detail)
+    return DetailSection(SectionState.AVAILABLE if detail.entries else SectionState.EMPTY, detail)
+
+
 class BFManagerPlayerProvider:
     source = BF_MANAGER_SOURCE
 
@@ -221,7 +370,9 @@ class BFManagerPlayerProvider:
         return self._client.rate_limited
 
     def supports(self, scope: PlayerScope, kind: PlayerQueryKind) -> bool:
-        return scope == PlayerScope("bf1", "pc", self.source) and kind in SUPPORTED_VIEWS
+        return scope == PlayerScope("bf1", "pc", self.source) and (
+            kind in CAREER_VIEWS or kind in SUPPORTED_VIEWS
+        )
 
     async def resolve_identity(self, scope: PlayerScope, player: Player) -> BFManagerProfile:
         if scope != PlayerScope("bf1", "pc", self.source):
@@ -285,14 +436,21 @@ class BFManagerPlayerProvider:
         else:
             profile = await self.resolve_identity(scope, player)
         path = f"bf1/stats/{profile.identity.persona_id}"
-        response = await self._client.get_json(path if kind == "stats" else f"{path}/{kind}")
+        response = await self._client.get_json(path if kind in CAREER_VIEWS else f"{path}/{kind}")
         result = self._parse_specialty(response.data, profile, kind)
+        stats = result.stats if isinstance(result, BF1Aggregate) else result
         if (
             direct_pid
-            and isinstance(result, BF1Stats)
-            and (result.kills is None or result.deaths is None)
+            and isinstance(stats, BF1Stats)
+            and (stats.kills is None or stats.deaths is None)
         ):
-            raise GameToolsError(Failure.INVALID_DATA)
+            row = _section(response.data, "summary")
+            malformed = any(
+                row.get(field) is not None and stat_count(row.get(field)) is None
+                for field in ("kills", "deaths")
+            )
+            cause = FailureCause.STRUCTURE if malformed else FailureCause.MISSING
+            raise GameToolsError(Failure.INVALID_DATA, cause=cause)
         caps = [cap for cap in (profile.cache_until, response.cache_until) if cap is not None]
         remaining = max(0, min(caps) - monotonic()) if caps else None
         return PlayerSnapshot(profile.identity, result, remaining)
@@ -300,22 +458,67 @@ class BFManagerPlayerProvider:
     @staticmethod
     def _parse_specialty(
         data: dict[str, object], profile: BFManagerProfile, kind: PlayerQueryKind
-    ) -> BF1Stats | DetailStats:
+    ) -> PlayerResult:
         scope, pid = profile.identity.scope, profile.identity.persona_id
-        if kind == "stats":
+        if kind in CAREER_VIEWS:
             row = _section(data, "summary")
             _verify_identity(data, scope, pid, required=False)
         else:
             row = data
+        if kind in ("stats", "all"):
+            log_field_issues(
+                BF_MANAGER_SOURCE,
+                kind,
+                (row,),
+                {
+                    "display_name": label,
+                    "rank": stat_count,
+                    "kills": stat_count,
+                    "deaths": stat_count,
+                },
+            )
         if row.get("persona_id") is None:
-            raise GameToolsError(Failure.INVALID_DATA)
+            raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.MISSING)
         _verify_identity(row, scope, pid)
         profile = replace(
             profile,
             name=profile.name or label(row.get("display_name")),
             avatar_url=profile.avatar_url or asset_url(row.get("avatar_url")),
         )
-        return _career(data, profile) if kind == "stats" else _equipment(data, profile, kind)
+        if kind not in CAREER_VIEWS:
+            return _equipment(data, profile, kind)
+        if kind in ("classes", "modes"):
+            seconds = stat_count(row.get("time_played_seconds"))
+            raw = data.get("raw")
+            if isinstance(raw, dict) and any(
+                metric(raw.get(key)) is None for key in CAREER_SECONDS_KEYS
+            ):
+                seconds = None
+            return _career_detail(
+                data, profile, kind, seconds=seconds, queried_at=datetime.now(UTC)
+            )
+        stats = _career(data, profile)
+        if kind == "stats":
+            return stats
+        queried_at = stats.queried_at or datetime.now(UTC)
+        missing = DetailSection(SectionState.MISSING)
+        return BF1Aggregate(
+            stats,
+            missing,
+            missing,
+            _career_section(data, profile, stats, "classes", queried_at),
+            _career_section(data, profile, stats, "modes", queried_at),
+        )
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    async def fetch_server(
+        self,
+        kind: ServerKind,
+        params: dict[str, str],
+    ) -> tuple[ServerResult, float | None]:
+        path, filters = server_endpoint(kind, params)
+        response = await self._client.get_json(path, filters)
+        result = parse_bf_manager_server(kind, response.data, params)
+        return replace(result, source=self.source), response.cache_until

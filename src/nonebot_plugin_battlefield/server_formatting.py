@@ -9,6 +9,7 @@ from .bf1_servers import (
     ServerSummary,
     StatusCounts,
 )
+from .formatting import source_label
 from .names import bilingual_name
 
 MAX_SERVER_MESSAGE = 1800
@@ -90,7 +91,10 @@ def _bounded_rows(
 
 
 def _search(result: ServerResults, limit: int) -> str:
-    lines = [f"《战地1》服务器搜索（{result.platform.upper()}）", "数据来源 GameTools"]
+    lines = [
+        f"《战地1》服务器搜索（{result.platform.upper()}）",
+        source_label(result.source, result.used_backup),
+    ]
     if not result.servers:
         return "\n".join([*lines, "没有找到匹配的服务器。"])
     rows = []
@@ -109,13 +113,16 @@ def _search(result: ServerResults, limit: int) -> str:
 def _detail(result: ServerDetails, view: str | None) -> str:
     server = result.server
     title = {"rotation": "地图轮换", "settings": "服务器设置"}.get(view, "服务器详情")
-    lines = [f"《战地1》{title}（{result.platform.upper()}）", "数据来源 GameTools"]
+    lines = [
+        f"《战地1》{title}（{result.platform.upper()}）",
+        source_label(result.source, result.used_backup),
+    ]
     if server.name is not None:
         lines.append(server.name)
     lines.append(f"GameID {server.game_id}")
     if view == "rotation":
         if result.rotation is None:
-            return "\n".join([*lines, "GameTools 未提供可用的地图轮换。"])
+            return "\n".join([*lines, f"{result.source} 未提供可用的地图轮换。"])
         if not result.rotation:
             return "\n".join([*lines, "地图轮换为空。"])
         rows = [
@@ -128,7 +135,7 @@ def _detail(result: ServerDetails, view: str | None) -> str:
         )
     if view == "settings":
         if result.settings is None:
-            return "\n".join([*lines, "GameTools 未提供可用的服务器设置。"])
+            return "\n".join([*lines, f"{result.source} 未提供可用的服务器设置。"])
         if not result.settings:
             return "\n".join([*lines, "服务器设置为空。"])
         rows = [
@@ -161,9 +168,12 @@ def _status_row(name: str, counts: StatusCounts) -> str:
 
 
 def _status(result: OnlineStatus) -> str:
-    lines = [f"《战地1》在线状态（{result.platform.upper()}）", "数据来自 GameTools 的服务器采集。"]
+    lines = [
+        f"《战地1》在线状态（{result.platform.upper()}）",
+        source_label(result.source, result.used_backup),
+    ]
     if result.total is None:
-        lines.append("GameTools 未提供该平台的全球总计。")
+        lines.append(f"{result.source} 未提供该平台的全球总计。")
     else:
         lines.append(_status_row("全球", result.total))
     rows = [

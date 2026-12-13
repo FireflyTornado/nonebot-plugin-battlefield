@@ -63,13 +63,13 @@ EAID 绑定用于快捷查询。保存时校验格式，查询时由实际使用
 /bf1 status --platform xboxone
 ```
 
-搜索关键词可以包含空格，选项放在关键词之后。可用英文引号包住关键词，默认向上游请求 5 条，`--limit` 可设为 1–10。列表保留 GameTools 返回顺序，消息过长时只显示前面的完整条目。
+搜索关键词可以包含空格，选项放在关键词之后。可用英文引号包住关键词，默认向上游请求 5 条，`--limit` 可设为 1–10。列表保留所选来源的返回顺序，消息过长时只显示前面的完整条目。
 
 | 搜索选项 | 取值 |
 | --- | --- |
 | `--region` | `all`（默认不限）、`asia`、`eu`、`nam`、`sam`、`au`、`oc`。这组值来自 BF1 搜索接口说明，在线统计可能列出更多区域。 |
 | `--mode` | `Conquest`、`BreakthroughLarge`、`Breakthrough`、`Rush`、`Domination`、`TeamDeathMatch`、`Possession`、`TugOfWar`、`ZoneControl`、`AirAssault`。`Operations` 和 `行动` 会发送 `BreakthroughLarge`，也接受 `征服`、`突袭` 和 `团队死斗`。 |
-| `--slots` | `none`、`oneToFive`、`sixToTen`、`tenPlus`，一次指定一种 GameTools 空位筛选。 |
+| `--slots` | `none`、`oneToFive`、`sixToTen`、`tenPlus`，一次指定一种空位筛选。 |
 
 详情使用搜索结果给出的 GameID，并选择同一平台。示例 ID 仅用于展示语法，服务器重开或关闭后请重新搜索。GameID 按 1–20 位 ASCII 数字字符串传递，保留原样且不能全为零。ServerID、GameID 和玩家 Persona ID 各自独立。地图轮换和设置为单独视图，`--rotation` 与 `--settings` 每次可选一个。
 
@@ -79,7 +79,7 @@ EAID 绑定用于快捷查询。保存时校验格式，查询时由实际使用
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.5.0.dev1-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.5.0.dev2-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -123,14 +123,14 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 
 ### PC 战绩数据源
 
-现有部署默认使用 GameTools。获准在目标群聊展示数据后，将 `BATTLEFIELD_BF_MANAGER_ENABLED` 设为 `true`，并用宿主的密钥管理方式注入 Key。启用后，PC 基础战绩文字、武器和载具默认优先使用 bf-manager。完整综合图、兵种、模式、服务器和主机平台直接使用 GameTools。图片和文字均标注实际来源，发生回退时标注「备用」。
+现有部署默认使用 GameTools。获准在目标群聊展示数据后，可在 Bot 的 `.env` 中将 `BATTLEFIELD_BF_MANAGER_ENABLED` 设为 `true` 并填写 `BATTLEFIELD_BF_MANAGER_API_KEY`。MC-QQ-Tools 使用 `bot/.env`。启用双源后，所有查询按 `BATTLEFIELD_PRIMARY_PROVIDER` 指定的顺序尝试。主源返回有效结果后结束查询。主源确实不支持该平台或筛选时从备用来源提供结果。图片和文字均标注实际来源，发生回退时标注「备用」。
 
 | 环境变量 | 默认 | 用途 |
 | --- | --- | --- |
 | `BATTLEFIELD_PRIMARY_PROVIDER` | `bf-manager` | 双源启用时的首选来源。设为 `gametools` 可交换主备顺序。 |
-| `BATTLEFIELD_BF_MANAGER_ENABLED` | `false` | 启用 bf-manager 作为正式 PC 战绩来源。关闭或缺少可用 Key 时使用纯 GameTools。 |
+| `BATTLEFIELD_BF_MANAGER_ENABLED` | `false` | 启用 bf-manager 作为 PC 玩家和服务器数据来源。关闭或缺少可用 Key 时使用纯 GameTools。 |
 | `BATTLEFIELD_BF_MANAGER_API_BASE_URL` | `https://bfm.umrbotech.com` | 只接受该站点的 HTTPS 地址，可附 `/api/v1`。 |
-| `BATTLEFIELD_BF_MANAGER_API_KEY` | 未设置 | 从宿主进程环境读取。用服务密钥配置注入，避免写入 NoneBot 的 dotenv 文件，启动调试日志可能记录其内容。 |
+| `BATTLEFIELD_BF_MANAGER_API_KEY` | 未设置 | 支持 Bot 的 `.env`。同名进程环境变量优先，显式空值可停用该 Key。 |
 | `BATTLEFIELD_BF_MANAGER_REQUEST_TIMEOUT` | `10` | 每次请求的整体超时秒数，含响应读取。 |
 | `BATTLEFIELD_BF_MANAGER_CACHE_TTL` | `0` | 战绩内存缓存秒数。获得缓存许可后才设为正值。 |
 | `BATTLEFIELD_BF_MANAGER_IDENTITY_CACHE_TTL` | 沿用 bf-manager 战绩 TTL | EAID 与 Persona ID 映射有效期，范围 0–86,400 秒。获准后可独立设为 600 秒。 |
@@ -138,7 +138,11 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_BF_MANAGER_PERSIST_BINDINGS` | `false` | 获得持久化使用许可后启用。首次实际查询核验 PC 绑定时保存来源、Persona ID、核验名称和时间。 |
 | `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_MINUTE` / `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_DAY` | `60` / `2000` | 单进程滚动请求预算。多实例共用 Key 时，按站方额度分配预算。 |
 
-双源模式下，每个可用来源至多发出一次对应的战绩 HTTP 请求。已验证的 PID 或含 PID 的绑定可直接请求专项。bf-manager 按冷 EAID 查询仍先做精确名称搜索和 PID 反查，搜索候选无法区分现名证据与旧名称索引。若主源对名称查无精确候选，GameTools 直接按 EAID 请求备用专项并核对名称和身份。玩家身份歧义、PID 或平台冲突会终止查询。装备名称查询支持简体、繁体和英文，英文精确查询在 GameTools 优先请求英文列表。
+将含 Key 的 `.env` 留在宿主本地。普通 NoneBot 可在插件加载前将全局配置写入 DEBUG 日志。使用 `.env` 保存 Key 时，将启动日志设为 `INFO` 或更高，并确保自定义日志输出也过滤启动配置。MC-QQ-Tools 的入口已屏蔽这段初始化日志。需要保留普通 NoneBot 的启动 DEBUG 日志时，只从进程环境提供 Key，dotenv 中省略该项。
+
+双源模式下，每个可用来源至多发出一次对应的战绩或服务器 HTTP 请求。已验证的 PID 或含 PID 的绑定可直接进入目标接口。bf-manager 的冷 EAID 查询先做精确名称搜索和 PID 反查。后备接口接收已验证的 PID，身份未知时才使用精确 EAID。名字索引无法核实可尝试备用来源，玩家身份歧义、PID 或平台冲突会终止查询。合法空列表、已知零值、资料或图片缺失仍可返回。装备名称查询支持简体、繁体和英文，英文精确查询在 GameTools 优先请求英文列表。
+
+bf-manager 的 PC 生涯接口提供基础战绩、兵种和模式。综合图保留既有版式，其中未随生涯接口返回的武器和载具排行显示为缺项。单独的装备指令使用原有专项。PC 服务器搜索、服务器详情和在线概览也支持 bf-manager。在线概览列出亚洲、欧洲及其他地区，澳大利亚单独筛选与主机平台查询由支持该条件的来源处理。
 
 战绩、身份映射和展示资料分别计时，每来源各有 256 项 LRU 上限。获准后可以关闭战绩缓存，单独使用身份缓存。跨专项的同源身份解析与同键战绩分别合并，身份、战绩和服务器请求共用 8 个在途查询名额。站方的 `Cache-Control`、`Age`、`Retry-After` 和剩余额度响应约束复用及调用，401/403 暂停该来源 5 分钟。
 
@@ -189,9 +193,9 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 ### 已知上游数据限制
 
 - **改名后的 EAID。** PC 验收样本曾出现新 EAID 返回 404、旧 EAID 仍能查到同一玩家的情况。已绑定并核实 Persona ID 的账号继续按该平台标识查询，也可直接使用 `#PersonaID`。身份无法核实时会提示查询失败，避免把其他玩家的数据挂到绑定上。
-- **Burton LMR 覆盖。** GameTools 部分 PC 样本的聚合与武器专项同时缺少 Burton LMR 两个变体。bf-manager 武器专项实测返回战壕型与瞄准镜型，分别保留独立记录。综合图使用 GameTools 聚合的原始覆盖范围。
+- **Burton LMR 覆盖。** GameTools 部分 PC 样本的聚合与武器专项同时缺少 Burton LMR 两个变体。bf-manager 武器专项实测返回战壕型与瞄准镜型，分别保留独立记录。统计和排行采用为该视图选中的来源。
 - **名称与图像覆盖。** `zh-tw` 的部分条目仍返回英文。多个装备变体可能共用同一图片，名称也可能重复。无法唯一匹配时使用已验证的独立结果或提示歧义；已知错图会按缺图处理。
-- **载具分类与在线统计。** 载具分类汇总依赖同一 PC 响应中的 44 项核对清单，清单缺项或重复时可改查单个型号。在线统计来自 GameTools 的平台采样，可用的地区及总计取决于响应。 [GameTools API](https://api.gametools.network/redoc)
+- **载具分类与在线统计。** 载具分类汇总依赖同一 PC 响应中的 44 项核对清单，清单缺项或重复时可改查单个型号。在线统计的地域分组与采样范围取决于选中来源。 [GameTools API](https://api.gametools.network/redoc)
 
 ### 服务器接口及统计口径
 
@@ -201,7 +205,7 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 | `server` | `GET /bf1/detailedserver/`，`gameid`、`platform`、`lang`。实测只传 GameID 即可定位，无需附带 `name`。 | `prefix`、`description`、`gameId`、`serverId`、`region`、`currentMap`、`mode`、`playerAmount`、`maxPlayerAmount`、`inQueue`、`official`、`favorites`。实测 `favorites` 为数字字符串，也接受整数。`rotation[]` 使用 `mapname` 和 `mode`。`settings` 使用上游定义的五个分组。 |
 | `status` | `GET /bf1/status/`，只传 `platform`。 | `regions` 实测为区域字典，兼容文档示例中的数组。`ALL` 表示该平台全球总计，其他键为地区。`amounts.soldierAmount`、`serverAmount` 分别是玩家和服务器数。`diceSoldierAmount`、`diceServerAmount` 及 `communitySoldierAmount`、`communityServerAmount` 用于官方和社区分类。 |
 
-在线数是 GameTools 采集到的 BF1 服务器数据。总计直接取该平台的 `ALL`，官方与社区数据单列，排队和观战人数有独立字段，均不加进玩家数。上游缺少总计时仅列出可用地区，缺失地区不按零处理。PC、PS4、Xbox One 分别查询，接口没有提供可核实的采集时间。搜索与详情的接口说明标注上游有约 10 秒缓存。[GameTools Swagger](https://api.gametools.network/docs)
+在线数使用所选数据源的 BF1 快照。GameTools 提供的平台总计取 `ALL`，bf-manager 提供 PC 概览的 `total`。官方与社区数据单列，玩家数沿用来源各自的统计口径。上游缺少地区或可选合计时保持未知。 [GameTools Swagger](https://api.gametools.network/docs) · [bf-manager OpenAPI](https://bfm.umrbotech.com/api/v1/openapi.public.json)
 
 搜索返回空数组时回复没有匹配结果。详情的 GameID 失效或服务器无法查询时提示重新搜索。搜索不逐个获取详情，明细视图复用同一个详情响应。
 
@@ -217,7 +221,7 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 
 ## 部署与回退
 
-`0.5.0.dev1` 沿用 SQLite v2 绑定库和宿主配置。可选的 bf-manager 绑定证据扩展会在更新旧库前创建备份。Ubuntu 24.04 原地升级、验证与回退见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
+`0.5.0.dev2` 沿用 SQLite v2 绑定库和宿主配置。可选的 bf-manager 绑定证据扩展会在更新旧库前创建备份。Ubuntu 24.04 原地升级、验证与回退见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 本地检查与打包
 

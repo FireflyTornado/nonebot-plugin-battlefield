@@ -7,18 +7,26 @@ from time import time
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from nonebot import logger
 from pydantic import SecretStr
 
 from nonebot_plugin_battlefield.bf1 import MAX_IN_FLIGHT, BF1Service
 from nonebot_plugin_battlefield.bf1_bf_manager import BFManagerPlayerProvider
+from nonebot_plugin_battlefield.bf1_servers import ServerQuery, ServerSearch, StatusQuery
 from nonebot_plugin_battlefield.bf1_vehicles import MODEL_KEYS
 from nonebot_plugin_battlefield.bf_manager import BFManagerClient
 from nonebot_plugin_battlefield.bindings import BindingService
 from nonebot_plugin_battlefield.config import Config
 from nonebot_plugin_battlefield.database import BindingDatabase, VerifiedBinding
 from nonebot_plugin_battlefield.formatting import format_stats
-from nonebot_plugin_battlefield.gametools import Failure, GameToolsClient, GameToolsError
+from nonebot_plugin_battlefield.gametools import (
+    Failure,
+    FailureCause,
+    GameToolsClient,
+    GameToolsError,
+)
 from nonebot_plugin_battlefield.rendering.models import player_card
+from nonebot_plugin_battlefield.server_formatting import format_server_result
 
 CASES = (
     ("0FC9GAL", "abc755464646", 1007935260872),
@@ -27,6 +35,17 @@ CASES = (
 USER = ("OneBot V11", "123")
 FIXTURES = Path(__file__).with_name("fixtures")
 WEAPONS_PATH = "/api/v1/bf1/stats/{}/weapons"
+SERVER_PATH = "/api/v1/bf1/servers"
+SERVER_SUMMARY = {
+    "game_id": 12345,
+    "server_id": 678,
+    "name": "Fixture Server",
+    "player_count": 0,
+    "max_player_count": 64,
+    "queue_count": 0,
+    "region": "Asia",
+    "map_display_name": "亞眠",
+}
 
 
 def read_fixture(path):
@@ -67,6 +86,27 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         return service
 
     def bf_reply(self, request):
+        path = request.url.path
+        if path == SERVER_PATH:
+            return httpx.Response(200, json={"items": [SERVER_SUMMARY]})
+        if path == f"{SERVER_PATH}/12345":
+            return httpx.Response(
+                200,
+                json={
+                    "summary": SERVER_SUMMARY,
+                    "settings": {"Misc": {"HUD": False}},
+                    "map_rotation": [{"map_display_name": "亞眠"}],
+                },
+            )
+        if path == "/api/v1/bf1/overview":
+            return httpx.Response(
+                200,
+                json={
+                    "available": True,
+                    "players": {"total": 0, "asia": 0},
+                    "servers": {"total": 0, "asia": 0},
+                },
+            )
         _, _, _, _, kind, tail, *extra = request.url.path.split("/")
         if kind == "players" and tail == "search":
             name = request.url.params["name"]
@@ -84,12 +124,34 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             data = self.bfm[extra[0]] | {"persona_id": pid}
         else:
             data = self.bfm["career"] | {
-                "summary": self.bfm["career"]["summary"] | {"persona_id": pid}
+                "summary": self.bfm["career"]["summary"] | {"persona_id": pid},
+                "soldiers": [{"class": "scout", "kills": 0, "time_seconds": 302, "score": 120}],
+                "modes": [
+                    {"mode": "conquest", "wins": 2, "losses": 1, "score": 100, "win_rate": 2 / 3}
+                ],
+                "raw": self.bfm["career"]["raw"]
+                | {
+                    "c_sc__ks_g": 0,
+                    "sc_scout": 120,
+                    "c_mwin_mgc_roo_g": 2,
+                    "c_mlos_mgc_roo_g": 1,
+                    "sc_conquest": 100,
+                },
             }
         return httpx.Response(200, json=data)
 
     def gt_reply(self, request):
         path, params = request.url.path, request.url.params
+        if path == "/bf1/servers/":
+            return httpx.Response(
+                200, json={"servers": [{"gameId": "12345", "prefix": "Backup Server"}]}
+            )
+        if path == "/bf1/detailedserver/":
+            return httpx.Response(
+                200, json={"gameId": "12345", "prefix": "Backup Server", "rotation": []}
+            )
+        if path == "/bf1/status/":
+            return httpx.Response(200, json={"regions": {"ALL": {"amounts": {"soldierAmount": 0}}}})
         name = params.get("name")
         if name is not None:
             player = next((case for case in CASES if case[1] == name), None)
@@ -108,6 +170,10 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json=read_fixture("bf1/vehicles.json") | identity)
         if path == "/bf1/all/":
             return httpx.Response(200, json=read_fixture("bf1/all.json") | identity)
+        if path == "/bf1/classes/":
+            return httpx.Response(200, json=read_fixture("bf1/classes.json") | identity)
+        if path == "/bf1/gamemode/":
+            return httpx.Response(200, json=read_fixture("bf1/gamemode.json") | identity)
         return httpx.Response(200, json=self.stats | identity)
 
     def paths(self):
@@ -214,11 +280,12 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_capability_bypass_and_incomplete_aggregate_has_no_second_request(self):
         pid = CASES[0][2]
         service = self.service(
+            bf=lambda _: httpx.Response(200, json={"summary": {"persona_id": pid}}),
             gt=lambda request: (
                 self.gt_reply(request)
                 if request.url.path != "/bf1/all/"
                 else httpx.Response(200, json={"id": pid})
-            )
+            ),
         )
         with self.assertRaises(GameToolsError) as error:
             await service.aggregate_or_stats_for(None, pid)
@@ -226,10 +293,17 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         service.platform = "ps4"
         result = await service.get_stats(pid)
         self.assertEqual(
-            (result.platform, result.source, result.used_backup), ("ps4", "GameTools", False)
+            (result.platform, result.source, result.used_backup), ("ps4", "GameTools", True)
         )
-        self.assertEqual(self.paths(), [("GT", "/bf1/all/"), ("GT", "/bf1/stats/")])
-        self.assertEqual(self.requests[1][2]["platform"], "ps4")
+        self.assertEqual(
+            self.paths(),
+            [
+                ("BFM", f"/api/v1/bf1/stats/{pid}"),
+                ("GT", "/bf1/all/"),
+                ("GT", "/bf1/stats/"),
+            ],
+        )
+        self.assertEqual(self.requests[-1][2]["platform"], "ps4")
 
     async def test_missing_credentials_use_legacy_gametools(self):
         config = Config(battlefield_bf_manager_enabled=True)
@@ -329,7 +403,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await service.get_stats(pid)).used_backup)
         self.assertEqual([request[0] for request in self.requests], ["GT", "BFM"])
 
-    async def test_zero_and_empty_are_valid_and_equipment_miss_falls_back_once(self):
+    async def test_zero_and_empty_are_valid_including_exact_equipment_without_records(self):
         pid = CASES[0][2]
 
         def reply(request):
@@ -346,10 +420,9 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listing.entries, ())
         self.assertEqual(len(self.requests), 2)
         one = await service.query_for(None, "weapons", pid, equipment_name="Wex")
-        self.assertTrue(one.used_backup)
-        self.assertEqual(self.paths()[-1], ("GT", "/bf1/weapons/"))
-        self.assertEqual(len(self.requests), 3)
-        self.assertEqual(self.requests[-1][2]["lang"], "en-us")
+        self.assertFalse(one.used_backup)
+        self.assertEqual(one.entries, ())
+        self.assertEqual(len(self.requests), 2)
         self.assertFalse((await service.query_for(None, "weapons", pid)).used_backup)
 
     async def test_burton_aliases_match_distinct_variants_and_duplicates_do_not_fallback(self):
@@ -627,7 +700,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(GameToolsError) as error:
             await service.get_stats("MissingPlayer")
-        self.assertIs(error.exception.reason, Failure.IDENTITY_MISMATCH)
+        self.assertIs(error.exception.reason, Failure.NAME_UNVERIFIED)
         self.assertEqual(
             self.paths(), [("BFM", "/api/v1/bf1/players/search"), ("GT", "/bf1/stats/")]
         )
@@ -764,3 +837,158 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(error.exception.reason, Failure.IDENTITY_MISMATCH)
         self.assertEqual(len(self.requests), 2)
         self.assertEqual((await bindings.lookup_verified(USER)).verified.persona_id, pid + 1)
+
+    async def test_renamed_players_route_all_player_views_with_verified_pid(self):
+        for current, former, pid in CASES:
+            service = self.service()
+            self.requests.clear()
+            summary = await service.aggregate_for(None, current)
+            self.assertEqual(
+                (summary.stats.source, summary.stats.player_name), ("bf-manager", current)
+            )
+            self.assertEqual(summary.weapons.state.value, "missing")
+            self.assertIsNotNone(player_card(summary))
+            for kind in ("stats", "weapons", "vehicles", "classes", "modes"):
+                result = await service.query_for(None, kind, current)
+                self.assertEqual((result.persona_id, result.source), (pid, "bf-manager"))
+            self.assertEqual(self.paths().count(("BFM", "/api/v1/bf1/players/search")), 1)
+            self.assertTrue(all(source == "BFM" for source, _ in self.paths()))
+            same_pid = await service.query_for(None, "classes", f"#{pid}")
+            self.assertEqual(same_pid.entries[0].name, "Scout")
+            self.assertEqual(same_pid.entries[0].kills, 0)
+            self.assertIsNone(same_pid.entries[0].image_url)
+            self.assertEqual((await service.query_for(None, "modes", former)).persona_id, pid)
+
+    async def test_gametools_primary_uses_verified_bf_manager_when_name_index_lags(self):
+        current, old, pid = CASES[0]
+        data = read_fixture("bf1/all.json") | {"id": pid, "userName": old}
+        service = self.service(
+            gt=lambda _: httpx.Response(200, json=data),
+            battlefield_primary_provider="gametools",
+        )
+        found = await service.aggregate_for(None, current)
+        self.assertEqual((found.stats.player_name, found.stats.persona_id), (current, pid))
+        self.assertEqual((found.stats.source, found.stats.used_backup), ("bf-manager", True))
+        self.assertEqual(
+            self.paths(),
+            [
+                ("GT", "/bf1/all/"),
+                ("BFM", "/api/v1/bf1/players/search"),
+                ("BFM", f"/api/v1/bf1/players/{pid}"),
+                ("BFM", f"/api/v1/bf1/stats/{pid}"),
+            ],
+        )
+
+    async def test_career_fallback_reuses_identity_on_stale_index_and_skips_optional_images(self):
+        current, _, pid = CASES[0]
+
+        def omitted(request):
+            if "/players/" in request.url.path:
+                return self.bf_reply(request)
+            return httpx.Response(200, json={"summary": {"persona_id": pid}})
+
+        service = self.service(bf=omitted)
+        result = await service.query_for(None, "classes", current)
+        self.assertEqual(
+            (result.source, result.persona_id, result.player_name), ("GameTools", pid, current)
+        )
+        self.assertTrue(result.used_backup)
+        self.assertEqual(self.requests[-1][2]["playerid"], str(pid))
+        self.assertNotIn("name", self.requests[-1][2])
+        self.assertEqual(len(self.requests), 4)
+
+    async def test_primary_server_views_use_matching_endpoints_and_real_zero(self):
+        for primary, expected_source, paths in (
+            (
+                "bf-manager",
+                "bf-manager",
+                [SERVER_PATH, f"{SERVER_PATH}/12345", "/api/v1/bf1/overview"],
+            ),
+            ("gametools", "GameTools", ["/bf1/servers/", "/bf1/detailedserver/", "/bf1/status/"]),
+        ):
+            self.requests.clear()
+            service = self.service(battlefield_primary_provider=primary)
+            area = ServerSearch("Fixture", region="asia", mode="Conquest", slots="oneToFive")
+            listing = await service.query_server(area)
+            response = await service.query_server(ServerQuery("12345", view="rotation"))
+            status = await service.query_server(StatusQuery())
+            self.assertTrue(
+                all(result.source == expected_source for result in (listing, response, status))
+            )
+            self.assertTrue(all(not result.used_backup for result in (listing, response, status)))
+            self.assertEqual(status.total.players, 0)
+            self.assertEqual([path for _, path in self.paths()], paths)
+            if primary == "bf-manager":
+                self.assertEqual(self.requests[0][2]["regions"], "Asia")
+                self.assertEqual(self.requests[0][2]["slots"], "1-5")
+                self.assertEqual(self.requests[0][2]["modes"], "Conquest")
+                self.assertEqual(listing.servers[0].players, 0)
+                self.assertIsNone(listing.servers[0].map_image_url)
+                self.assertEqual(response.rotation[0].map_name, "亞眠")
+                self.assertIn("bf-manager", format_server_result(listing, area))
+
+    async def test_server_empty_no_fallback_and_unsupported_region_uses_backup(self):
+        service = self.service(bf=lambda _: httpx.Response(200, json={"items": []}))
+        result = await service.query_server(ServerSearch("Fixture"))
+        self.assertEqual((result.servers, result.used_backup), ((), False))
+        result = await service.query_server(ServerSearch("Fixture", region="au"))
+        self.assertTrue(result.used_backup)
+        self.assertEqual(self.paths(), [("BFM", SERVER_PATH), ("GT", "/bf1/servers/")])
+
+    async def test_both_servers_fail_and_api_error_is_distinct_from_missing_target(self):
+        service = self.service(
+            bf=lambda _: httpx.Response(200, json={"error": "synthetic source error"}),
+            gt=lambda _: httpx.Response(503),
+        )
+        with self.assertRaises(GameToolsError) as error:
+            await service.query_server(StatusQuery())
+        self.assertIs(error.exception.cause, FailureCause.API)
+        self.assertEqual(self.paths(), [("BFM", "/api/v1/bf1/overview"), ("GT", "/bf1/status/")])
+        self.requests.clear()
+        service = self.service(bf=lambda _: httpx.Response(200, json={"summary": SERVER_SUMMARY}))
+        detail = await service.query_server(ServerQuery("12345", view="rotation"))
+        self.assertEqual((detail.rotation, detail.used_backup), ((), True))
+        self.assertEqual(len(self.requests), 2)
+
+    async def test_server_failover_is_coalesced_and_recovery_prefers_primary(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+        fail = True
+
+        def primary(request):
+            return httpx.Response(503) if fail else self.bf_reply(request)
+
+        async def backup(request):
+            started.set()
+            await release.wait()
+            return self.gt_reply(request)
+
+        service = self.service(bf=primary, gt=backup)
+        query = ServerSearch("Fixture")
+        task = asyncio.create_task(service.query_server(query))
+        await asyncio.wait_for(started.wait(), 2)
+        late = asyncio.create_task(service.query_server(query))
+        await asyncio.sleep(0)
+        release.set()
+        self.assertTrue(all(result.used_backup for result in await asyncio.gather(task, late)))
+        self.assertEqual(self.paths(), [("BFM", SERVER_PATH), ("GT", "/bf1/servers/")])
+        fail = False
+        self.assertEqual((await service.query_server(query)).source, "bf-manager")
+        self.assertEqual(self.paths()[-1], ("BFM", SERVER_PATH))
+
+    async def test_structured_traces_have_source_view_reason_pid_and_no_credential(self):
+        pid = CASES[0][2]
+        records: list[str] = []
+        handler = logger.add(lambda entry: records.append(str(entry)), level="DEBUG")
+        self.addCleanup(logger.remove, handler)
+        service = self.service(
+            bf=lambda _: httpx.Response(200, json={"secret": "test-only-secret"})
+        )
+        result = await service.get_stats(pid)
+        self.assertTrue(result.used_backup)
+        trace = "\n".join(records)
+        self.assertIn("event=upstream_request source=bf-manager", trace)
+        self.assertIn("reason=invalid_data cause=invalid_structure fallback=True", trace)
+        self.assertIn(f"pid={pid} outcome=ok", trace)
+        self.assertIn("event=provider_selected view=stats source=gametools fallback=True", trace)
+        self.assertNotIn("test-only-secret", trace)

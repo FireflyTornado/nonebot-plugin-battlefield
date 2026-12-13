@@ -663,7 +663,9 @@ class Cards:
             if visible
             else self.notice("没有找到匹配的服务器。", self.inner)
         )
-        return self.build_card("服务器搜索", banner, (content,), result.queried_at)
+        return self.build_card(
+            "服务器搜索", banner, (content,), result.queried_at, result.source, result.used_backup
+        )
 
     def table_row(self, children: tuple[Node, ...], color: str) -> Box:
         return Box(
@@ -760,7 +762,9 @@ class Cards:
                 content += (self.text(f"ServerID {result.server_id}", self.inner, 22),)
             if result.description:
                 content += (self.text(result.description, self.inner, 25, lines=5),)
-        return self.build_card(title, name, content, result.queried_at)
+        return self.build_card(
+            title, name, content, result.queried_at, result.source, result.used_backup
+        )
 
     def key_value_list(self, rows, limit, truncated, empty):
         if not rows:

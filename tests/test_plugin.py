@@ -5,10 +5,11 @@ import unittest
 from functools import partial
 from os import environ
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from nonebot import get_adapter
+from nonebot import get_adapter, get_plugin_config
 from nonebot.adapters.onebot.v11 import (
     Adapter,
     Bot,
@@ -17,11 +18,12 @@ from nonebot.adapters.onebot.v11 import (
     PrivateMessageEvent,
 )
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
+from nonebot.config import Config as DriverConfig
 from nonebot.message import handle_event
-from pydantic import SecretStr
 
 from nonebot_plugin_battlefield.bf1_vehicles import MODEL_ROSTER
 from nonebot_plugin_battlefield.bf_manager import BFManagerClient
+from nonebot_plugin_battlefield.config import Config
 from nonebot_plugin_battlefield.database import BindingDatabase
 from nonebot_plugin_battlefield.gametools import GameToolsClient
 from tests import driver, plugin
@@ -140,19 +142,28 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         await plugin.module.startup()
         self.addAsyncCleanup(plugin.module.shutdown)
 
-    async def test_shadow_key_is_read_only_from_process_environment_at_startup(self):
-        self.enterContext(
-            patch.object(
-                plugin.module,
-                "config",
-                plugin.module.config.model_copy(
-                    update={
-                        "battlefield_bf_manager_enabled": True,
-                        "battlefield_bf_manager_api_key": SecretStr("ignored-config-token"),
-                    }
-                ),
-            )
+    async def test_bf_manager_accepts_dotenv_key_with_process_override(self):
+        dotenv = self.db_path.with_name(".env")
+        dotenv.write_text(
+            "BATTLEFIELD_BF_MANAGER_ENABLED=true\n"
+            "BATTLEFIELD_BF_MANAGER_API_KEY=dotenv-test-token\n",
+            encoding="utf-8",
         )
+        with patch.dict(environ):
+            environ.pop("BATTLEFIELD_BF_MANAGER_API_KEY", None)
+            host_config = DriverConfig(_env_file=dotenv)
+            with patch(
+                "nonebot.plugin.get_driver", return_value=SimpleNamespace(config=host_config)
+            ):
+                settings = get_plugin_config(Config)
+            self.enterContext(patch.object(plugin.module, "config", settings))
+            await self.start_plugin()
+        provider = plugin.module.bf1_service._shadow_provider
+        self.assertIsNotNone(provider)
+        self.assertEqual(provider._client._key.get_secret_value(), "dotenv-test-token")
+        self.assertNotIn("dotenv-test-token", repr(settings))
+        self.assertNotIn("dotenv-test-token", settings.model_dump_json())
+        await plugin.module.shutdown()
         with patch.dict(environ, {"BATTLEFIELD_BF_MANAGER_API_KEY": ""}):
             await self.start_plugin()
         self.assertIsNone(plugin.module.bf1_service._shadow_provider)
@@ -273,12 +284,12 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests, [])
         with patch.object(plugin.module.image_service, "image", AsyncMock(return_value=None)):
             text = await self.message("/bf1 stats #123", group_id=1)
-            self.assertIn("击杀 888", text)
-            self.assertIn("数据来源 GameTools", text)
+            self.assertIn("击杀 7", text)
+            self.assertIn("数据来源 bf-manager", text)
         text = await self.message("/bf1 weapons #123 --text", group_id=1)
         self.assertIn("GameTools（备用）", text)
-        self.assertEqual([req.path for req in self.requests], ["/bf1/all/", "/bf1/weapons/"])
-        self.assertEqual(calls, ["/api/v1/bf1/stats/123", "/api/v1/bf1/stats/123/weapons"])
+        self.assertEqual([req.path for req in self.requests], ["/bf1/weapons/"])
+        self.assertEqual(calls, ["/api/v1/bf1/stats/123"] * 2 + ["/api/v1/bf1/stats/123/weapons"])
 
     async def test_enabled_binding_persistence_through_onebot_and_restart(self) -> None:
         settings = {

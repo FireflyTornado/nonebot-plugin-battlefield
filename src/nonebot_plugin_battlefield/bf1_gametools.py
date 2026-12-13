@@ -7,8 +7,8 @@ from .bf1_aggregate import parse_aggregate
 from .bf1_details import parse_details
 from .bf1_provider import Player, PlayerIdentity, PlayerQueryKind, PlayerScope, PlayerSnapshot
 from .bf1_stats import parse_stats
-from .bf1_values import asset_url, label, positive_id
-from .gametools import Failure, GameToolsClient, GameToolsError, JSONResponse
+from .bf1_values import asset_url, label, log_field_issues, positive_id, stat_count
+from .gametools import Failure, FailureCause, GameToolsClient, GameToolsError, JSONResponse
 
 GAMETOOLS_SOURCE = "gametools"
 ENDPOINTS: dict[PlayerQueryKind, tuple[str, bool]] = {
@@ -35,7 +35,7 @@ def _verify_identity(
     actual_id = positive_id(data.get("id"))
     platform = data.get("platform")
     if strict and data.get("id") is None:
-        raise GameToolsError(Failure.INVALID_DATA)
+        raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.MISSING)
     if (
         actual_id is None
         or (persona_id is not None and actual_id != persona_id)
@@ -92,12 +92,44 @@ class GameToolsPlayerProvider:
 
         data = response.data
         queried_at = datetime.now(UTC)
+        if kind in ("stats", "all"):
+            log_field_issues(
+                self.source,
+                kind,
+                (data,),
+                {
+                    "userName": label,
+                    "avatar": asset_url,
+                    "rank": stat_count,
+                    "kills": stat_count,
+                    "deaths": stat_count,
+                },
+            )
+            if single_request and any(
+                stat_count(data.get(field)) is None for field in ("kills", "deaths")
+            ):
+                malformed = any(
+                    data.get(field) is not None and stat_count(data.get(field)) is None
+                    for field in ("kills", "deaths")
+                )
+                cause = FailureCause.STRUCTURE if malformed else FailureCause.MISSING
+                raise GameToolsError(Failure.INVALID_DATA, cause=cause)
+        if kind in ("weapons", "vehicles") and isinstance(rows := data.get(kind), list):
+            log_field_issues(
+                self.source,
+                kind,
+                (row for row in rows if isinstance(row, dict)),
+                {"image": asset_url, "kills": stat_count},
+            )
         if kind == "all":
-            result = parse_aggregate(data, platform=scope.platform, queried_at=queried_at)
+            result = parse_aggregate(
+                data,
+                platform=scope.platform,
+                queried_at=queried_at,
+                require_name=not single_request,
+            )
         elif kind == "stats":
             result = parse_stats(data, platform=scope.platform, queried_at=queried_at)
-            if single_request and (result.kills is None or result.deaths is None):
-                raise GameToolsError(Failure.INVALID_DATA)
         else:
             result = parse_details(kind, data, platform=scope.platform, queried_at=queried_at)
         cap = response.cache_until
@@ -142,7 +174,7 @@ class GameToolsPlayerProvider:
             assert response is not None
             identity = _verify_identity(response.data, scope, strict=True)
             if not _matches_name(response.data, name):
-                raise GameToolsError(Failure.IDENTITY_MISMATCH)
+                raise GameToolsError(Failure.NAME_UNVERIFIED)
             return response, identity
         if (
             response is not None
