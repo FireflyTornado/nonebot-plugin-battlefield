@@ -1,7 +1,9 @@
 import asyncio
 import json
+import tempfile
 import unittest
 from pathlib import Path
+from time import time
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -11,7 +13,9 @@ from nonebot_plugin_battlefield.bf1 import MAX_IN_FLIGHT, BF1Service
 from nonebot_plugin_battlefield.bf1_bf_manager import BFManagerPlayerProvider
 from nonebot_plugin_battlefield.bf1_vehicles import MODEL_KEYS
 from nonebot_plugin_battlefield.bf_manager import BFManagerClient
+from nonebot_plugin_battlefield.bindings import BindingService
 from nonebot_plugin_battlefield.config import Config
+from nonebot_plugin_battlefield.database import BindingDatabase, VerifiedBinding
 from nonebot_plugin_battlefield.formatting import format_stats
 from nonebot_plugin_battlefield.gametools import Failure, GameToolsClient, GameToolsError
 from nonebot_plugin_battlefield.rendering.models import player_card
@@ -109,6 +113,13 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     def paths(self):
         return [(source, path) for source, path, _ in self.requests]
 
+    async def verified_bindings(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        database = BindingDatabase(Path(temp.name) / "bindings.sqlite3")
+        await database.initialize(verified_bindings=True)
+        return BindingService(database)
+
     async def test_primary_order_and_result_cache_use_one_specialist_http(self):
         pid = CASES[0][2]
         for provider, source, path, display in (
@@ -154,11 +165,10 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                         self.paths(),
                         [
                             ("BFM", "/api/v1/bf1/players/search"),
-                            ("GT", "/bf1/player/"),
                             ("GT", "/bf1/stats/"),
                         ],
                     )
-                    self.assertEqual(self.requests[-1][2]["playerid"], str(pid))
+                    self.assertEqual(self.requests[-1][2]["name"], old)
                 else:
                     self.assertEqual(historic.player_name, new)
                     self.assertEqual(len(self.requests), 3)
@@ -198,7 +208,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             await service.get_stats("SimilarPlaye")
         self.assertIs(error.exception.reason, Failure.NOT_FOUND)
         self.assertEqual(
-            self.paths(), [("BFM", "/api/v1/bf1/players/search"), ("GT", "/bf1/player/")]
+            self.paths(), [("BFM", "/api/v1/bf1/players/search"), ("GT", "/bf1/stats/")]
         )
 
     async def test_capability_bypass_and_incomplete_aggregate_has_no_second_request(self):
@@ -483,3 +493,274 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             await second
         self.assertFalse(service._routing)
         self.assertFalse(service._in_flight)
+
+    async def test_identity_and_profile_have_independent_ttls_with_no_stat_cache(self):
+        name, _, pid = CASES[0]
+        with patch("nonebot_plugin_battlefield.bf1.monotonic", return_value=100) as clock:
+            service = self.service(
+                battlefield_bf_manager_cache_ttl=0,
+                battlefield_bf_manager_identity_cache_ttl=600,
+                battlefield_bf_manager_profile_cache_ttl=1800,
+            )
+            initial = await service.query_for(None, "weapons", name)
+            clock.return_value = 131
+            self.assertEqual((await service.query_for(None, "vehicles", name)).player_name, name)
+            clock.return_value = 699
+            self.assertEqual((await service.get_stats(name)).player_name, name)
+            self.assertEqual([row[0] for row in self.requests], ["BFM"] * 5)
+            self.assertEqual(
+                self.paths(),
+                [
+                    ("BFM", "/api/v1/bf1/players/search"),
+                    ("BFM", f"/api/v1/bf1/players/{pid}"),
+                    ("BFM", WEAPONS_PATH.format(pid)),
+                    ("BFM", f"/api/v1/bf1/stats/{pid}/vehicles"),
+                    ("BFM", f"/api/v1/bf1/stats/{pid}"),
+                ],
+            )
+            self.assertFalse(service._shadow_cache)
+            clock.return_value = 700
+            self.assertEqual((await service.get_stats(pid)).player_name, name)
+            self.assertEqual(len(self.requests), 6)
+            after = await service.query_for(None, "weapons", name)
+            self.assertEqual(len(self.requests), 9)
+            self.assertGreater(after.queried_at, initial.queried_at)
+
+    async def test_stat_cache_hit_leaves_original_snapshot_time_and_alias_expiry(self):
+        name, _, pid = CASES[0]
+        with patch("nonebot_plugin_battlefield.bf1.monotonic", return_value=100) as clock:
+            service = self.service(
+                battlefield_bf_manager_cache_ttl=60,
+                battlefield_bf_manager_identity_cache_ttl=10,
+            )
+            first = await service.get_stats(name)
+            clock.return_value = 109
+            self.assertEqual((await service.get_stats(name)).queried_at, first.queried_at)
+            self.assertEqual(len(self.requests), 3)
+            clock.return_value = 110
+            self.assertEqual((await service.get_stats(name)).queried_at, first.queried_at)
+            self.assertEqual(
+                self.paths()[-2:],
+                [("BFM", "/api/v1/bf1/players/search"), ("BFM", f"/api/v1/bf1/players/{pid}")],
+            )
+            self.assertEqual(len(self.requests), 5)
+
+    async def test_identity_origin_respects_cache_control_age_without_coupling_stat_cache(self):
+        name, _, pid = CASES[0]
+
+        def responder(request):
+            response = self.bf_reply(request)
+            if request.url.path.endswith("/search"):
+                response.headers.update({"Cache-Control": "max-age=10", "Age": "7"})
+            elif "/players/" in request.url.path:
+                response.headers.update({"Cache-Control": "max-age=20"})
+            return response
+
+        with (
+            patch("nonebot_plugin_battlefield.bf1.monotonic", return_value=100) as clock,
+            patch("nonebot_plugin_battlefield.gametools.monotonic", side_effect=clock),
+        ):
+            service = self.service(
+                bf=responder,
+                battlefield_bf_manager_identity_cache_ttl=600,
+                battlefield_bf_manager_profile_cache_ttl=1800,
+            )
+            first = await service.get_stats(name)
+            clock.return_value = 102
+            self.assertEqual((await service.query_for(None, "weapons", name)).player_name, name)
+            self.assertEqual(len(self.requests), 4)
+            clock.return_value = 103
+            self.assertEqual((await service.get_stats(pid)).player_name, f"#{pid}")
+            self.assertEqual(len(self.requests), 4)
+            self.assertEqual((await service.get_stats(name)).queried_at, first.queried_at)
+            self.assertEqual(len(self.requests), 6)
+
+    async def test_reassigned_name_maps_to_new_player_only_after_fresh_identity(self):
+        name = "ReusedPlayer"
+        pid = 123
+
+        def responder(request):
+            if request.url.path.endswith("/search"):
+                return httpx.Response(
+                    200, json={"personas": [{"display_name": name, "persona_id": pid}]}
+                )
+            if "/players/" in request.url.path:
+                return httpx.Response(200, json={"display_name": name, "persona_id": pid})
+            return self.bf_reply(request)
+
+        with patch("nonebot_plugin_battlefield.bf1.monotonic", return_value=100) as clock:
+            service = self.service(
+                bf=responder,
+                battlefield_bf_manager_cache_ttl=0,
+                battlefield_bf_manager_identity_cache_ttl=2,
+            )
+            self.assertEqual((await service.get_stats(name)).persona_id, 123)
+            pid = 456
+            clock.return_value = 102
+            self.assertEqual((await service.get_stats(name)).persona_id, 456)
+            self.assertEqual(
+                [path for _, path in self.paths() if "/players/" in path],
+                [
+                    "/api/v1/bf1/players/search",
+                    "/api/v1/bf1/players/123",
+                    "/api/v1/bf1/players/search",
+                    "/api/v1/bf1/players/456",
+                ],
+            )
+
+    async def test_historical_name_with_different_current_name_is_not_renewed_as_alias(self):
+        new, old, pid = CASES[1]
+        service = self.service(battlefield_bf_manager_identity_cache_ttl=600)
+        for view in ("weapons", "vehicles"):
+            found = await service.query_for(None, view, old)
+            self.assertEqual((found.player_name, found.persona_id), (new, pid))
+        self.assertEqual(len(self.requests), 6)
+        self.assertFalse(service._shadow_names)
+
+    async def test_backup_requires_exact_name_and_does_not_requery(self):
+        pid = CASES[0][2]
+        service = self.service(
+            gt=lambda _: httpx.Response(
+                200,
+                json=self.stats | {"id": pid, "userName": "DifferentPlayer"},
+            )
+        )
+        with self.assertRaises(GameToolsError) as error:
+            await service.get_stats("MissingPlayer")
+        self.assertIs(error.exception.reason, Failure.IDENTITY_MISMATCH)
+        self.assertEqual(
+            self.paths(), [("BFM", "/api/v1/bf1/players/search"), ("GT", "/bf1/stats/")]
+        )
+
+    async def test_concurrent_specialties_share_identity_and_true_platform_scope(self):
+        name, _, pid = CASES[0]
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(request):
+            if request.url.path.endswith("/search"):
+                started.set()
+                await release.wait()
+            return self.bf_reply(request)
+
+        service = self.service(bf=handler, battlefield_bf_manager_cache_ttl=0)
+        weapons = asyncio.create_task(service.query_for(None, "weapons", name))
+        await asyncio.wait_for(started.wait(), 2)
+        vehicles = asyncio.create_task(service.query_for(None, "vehicles", name))
+        stats = asyncio.create_task(service.get_stats(name.lower()))
+        async with asyncio.timeout(2):
+            while max(row.waiters for row in service._identity_flights.values()) != 3:
+                await asyncio.sleep(0)
+        weapons.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await weapons
+        release.set()
+        results = await asyncio.gather(vehicles, stats)
+        self.assertEqual([result.persona_id for result in results], [pid, pid])
+        self.assertEqual(len(self.requests), 4)
+        self.assertEqual(
+            self.paths()[:2],
+            [("BFM", "/api/v1/bf1/players/search"), ("BFM", f"/api/v1/bf1/players/{pid}")],
+        )
+        self.assertFalse(service._identity_flights)
+        service.platform = "ps4"
+        self.assertEqual((await service.get_stats(pid)).platform, "ps4")
+        self.assertEqual(self.paths()[-1], ("GT", "/bf1/stats/"))
+
+    async def test_identity_and_stat_http_share_eight_slots_and_close(self):
+        full = asyncio.Event()
+        active = 0
+
+        async def block(request):
+            nonlocal active
+            active += 1
+            if active == MAX_IN_FLIGHT:
+                full.set()
+            try:
+                await asyncio.Future()
+            finally:
+                active -= 1
+
+        service = self.service(bf=block)
+        queries = [
+            asyncio.create_task(service.get_stats(player))
+            for player in ("TestName0", "TestName1", "TestName2", "TestName3", 1, 2, 3, 4)
+        ]
+        await asyncio.wait_for(full.wait(), 2)
+        for ninth in ("OverLimit", 5):
+            with self.assertRaises(GameToolsError) as error:
+                await service.get_stats(ninth)
+            self.assertIs(error.exception.reason, Failure.BUSY)
+        self.assertEqual(active, MAX_IN_FLIGHT)
+        self.assertEqual(len(service._identity_flights), 4)
+        await service.aclose()
+        cancelled = await asyncio.gather(*queries, return_exceptions=True)
+        self.assertTrue(all(isinstance(outcome, asyncio.CancelledError) for outcome in cancelled))
+        self.assertEqual(active, 0)
+        self.assertFalse(service._identity_flights or service._in_flight)
+
+    async def test_verified_binding_is_opt_in_write_once_and_reused_on_restart(self):
+        name, _, pid = CASES[0]
+        bindings = await self.verified_bindings()
+        await bindings.bind(USER, name)
+        self.assertEqual(self.requests, [])
+        options = {
+            "battlefield_bf_manager_persist_bindings": True,
+            "battlefield_bf_manager_cache_ttl": 0,
+            "battlefield_bf_manager_profile_cache_ttl": 30,
+        }
+        service = self.service(bindings=bindings, **options)
+        await service.stats_for(USER, name)
+        self.assertIsNone((await bindings.lookup_verified(USER)).verified)
+        self.requests.clear()
+        await service.query_for(USER, "weapons")
+        self.assertEqual(len(self.requests), 3)
+        state = await bindings.lookup_verified(USER)
+        self.assertIsNone(state.legacy_pid)
+        self.assertEqual((state.verified.persona_id, state.verified.display_name), (pid, name))
+        self.assertEqual(
+            (state.verified.game, state.verified.platform, state.verified.source),
+            ("bf1", "pc", "bf-manager"),
+        )
+        await service.aclose()
+        database = BindingDatabase(bindings.database.path)
+        await database.initialize(verified_bindings=True)
+        service = self.service(bindings=BindingService(database), **options)
+        self.requests.clear()
+        result = await service.stats_for(USER)
+        self.assertEqual((result.persona_id, result.player_name), (pid, name))
+        self.assertEqual(self.paths(), [("BFM", f"/api/v1/bf1/stats/{pid}")])
+        self.assertEqual(await bindings.lookup(USER, "pc"), (name, None))
+
+    async def test_binding_storage_respects_no_store_and_rejects_durable_conflict(self):
+        name, _, pid = CASES[0]
+        bindings = await self.verified_bindings()
+        await bindings.bind(USER, name)
+
+        def no_store(request):
+            response = self.bf_reply(request)
+            if "/players/" in request.url.path:
+                response.headers["Cache-Control"] = "no-store"
+            return response
+
+        service = self.service(
+            bindings=bindings,
+            bf=no_store,
+            battlefield_bf_manager_persist_bindings=True,
+            battlefield_bf_manager_identity_cache_ttl=600,
+            battlefield_bf_manager_profile_cache_ttl=1800,
+        )
+        self.assertEqual((await service.stats_for(USER)).persona_id, pid)
+        state = await bindings.lookup_verified(USER)
+        self.assertIsNone(state.verified)
+        self.assertFalse(service._shadow_names)
+        self.assertFalse(service._profiles["bf-manager"])
+        await bindings.remember_verified(
+            USER, state, VerifiedBinding(pid + 1, name, time() - 90, time() - 30)
+        )
+        self.requests.clear()
+        with self.assertRaises(GameToolsError) as error:
+            await service.stats_for(USER)
+        self.assertIs(error.exception.reason, Failure.IDENTITY_MISMATCH)
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual((await bindings.lookup_verified(USER)).verified.persona_id, pid + 1)

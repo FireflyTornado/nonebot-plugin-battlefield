@@ -1,6 +1,6 @@
 import re
 
-from .database import BindingDatabase, BindResult, UserKey
+from .database import BindingDatabase, BindingState, BindResult, UserKey, VerifiedBinding
 
 EAID_PATTERN = re.compile(r"[A-Za-z0-9_-]{4,16}")
 
@@ -28,8 +28,24 @@ class BindingService:
     async def lookup(self, user: UserKey, platform: str) -> tuple[str, int | None] | None:
         return await self.database.lookup(user, platform)
 
-    async def remember(self, user: UserKey, eaid: str, platform: str, persona_id: int) -> None:
-        await self.database.remember(user, eaid, platform, persona_id)
+    async def remember(
+        self,
+        user: UserKey,
+        eaid: str,
+        platform: str,
+        persona_id: int,
+        *,
+        revision: bytes | None = None,
+    ) -> None:
+        await self.database.remember(user, eaid, platform, persona_id, revision=revision)
+
+    async def lookup_verified(self, user: UserKey) -> BindingState | None:
+        return await self.database.lookup_verified(user)
+
+    async def remember_verified(
+        self, user: UserKey, binding: BindingState, proof: VerifiedBinding
+    ) -> None:
+        await self.database.remember_verified(user, binding, proof)
 
     async def unbind(self, user: UserKey) -> bool:
         return await self.database.unbind(user)

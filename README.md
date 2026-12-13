@@ -79,7 +79,7 @@ EAID 绑定用于快捷查询。保存时校验格式，查询时由实际使用
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.5.0.dev0-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.5.0.dev1-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -106,6 +106,8 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_DEFAULT_PLATFORM` | `pc` | 接受 `pc`、`ps4`、`xboxone`。主机平台的游戏名称可能与 EAID 不同。 |
 | `BATTLEFIELD_DEFAULT_LANGUAGE` | `zh-tw` | GameTools 语言标签。显式配置继续生效。装备、模式与地图优先显示已审核译名，其余繁中用 OpenCC 转简体。 |
 | `BATTLEFIELD_CACHE_TTL` | `60` | GameTools 玩家战绩缓存秒数，范围 0–3,600，受上游缓存指令约束。 |
+| `BATTLEFIELD_IDENTITY_CACHE_TTL` | 沿用 GameTools 战绩 TTL | GameTools 的 EAID 到 Persona ID 映射有效期，范围 0–86,400 秒。 |
+| `BATTLEFIELD_PROFILE_CACHE_TTL` | 沿用 GameTools 战绩 TTL | GameTools 玩家名称与头像资料有效期，范围 0–86,400 秒。 |
 | `BATTLEFIELD_SERVER_CACHE_TTL` | `10` | 服务器搜索和详情缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_STATUS_CACHE_TTL` | `30` | 在线统计缓存秒数，范围 0–300。 |
 | `BATTLEFIELD_DB_PATH` | `data/battlefield/bindings.sqlite3` | 绑定数据库。相对路径以插件加载时的宿主工作目录为基准。 |
@@ -130,12 +132,17 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_BF_MANAGER_API_BASE_URL` | `https://bfm.umrbotech.com` | 只接受该站点的 HTTPS 地址，可附 `/api/v1`。 |
 | `BATTLEFIELD_BF_MANAGER_API_KEY` | 未设置 | 从宿主进程环境读取。用服务密钥配置注入，避免写入 NoneBot 的 dotenv 文件，启动调试日志可能记录其内容。 |
 | `BATTLEFIELD_BF_MANAGER_REQUEST_TIMEOUT` | `10` | 每次请求的整体超时秒数，含响应读取。 |
-| `BATTLEFIELD_BF_MANAGER_CACHE_TTL` | `0` | 内存缓存秒数。获得缓存许可后才设为正值，仍服从响应的缓存指令。 |
+| `BATTLEFIELD_BF_MANAGER_CACHE_TTL` | `0` | 战绩内存缓存秒数。获得缓存许可后才设为正值。 |
+| `BATTLEFIELD_BF_MANAGER_IDENTITY_CACHE_TTL` | 沿用 bf-manager 战绩 TTL | EAID 与 Persona ID 映射有效期，范围 0–86,400 秒。获准后可独立设为 600 秒。 |
+| `BATTLEFIELD_BF_MANAGER_PROFILE_CACHE_TTL` | 沿用 bf-manager 战绩 TTL | 玩家名称与头像资料有效期，范围 0–86,400 秒。获准后可独立设为 1,800 秒。 |
+| `BATTLEFIELD_BF_MANAGER_PERSIST_BINDINGS` | `false` | 获得持久化使用许可后启用。首次实际查询核验 PC 绑定时保存来源、Persona ID、核验名称和时间。 |
 | `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_MINUTE` / `BATTLEFIELD_BF_MANAGER_REQUESTS_PER_DAY` | `60` / `2000` | 单进程滚动请求预算。多实例共用 Key 时，按站方额度分配预算。 |
 
-双源模式下，每个可用来源至多发出一次对应的战绩 HTTP 请求。已验证的 PID 或含 PID 的 SQLite v2 绑定可直接请求专项。首次通过 EAID 查询时，服务可能另外请求精确搜索和身份反查。玩家身份歧义、PID 或平台冲突会终止查询。装备名称查询支持简体、繁体和英文，英文精确查询在 GameTools 优先请求英文列表。
+双源模式下，每个可用来源至多发出一次对应的战绩 HTTP 请求。已验证的 PID 或含 PID 的绑定可直接请求专项。bf-manager 按冷 EAID 查询仍先做精确名称搜索和 PID 反查，搜索候选无法区分现名证据与旧名称索引。若主源对名称查无精确候选，GameTools 直接按 EAID 请求备用专项并核对名称和身份。玩家身份歧义、PID 或平台冲突会终止查询。装备名称查询支持简体、繁体和英文，英文精确查询在 GameTools 优先请求英文列表。
 
-两源各自维护 256 项来源内战绩缓存与退避状态，共用 8 个在途查询名额。同键查询合并，恢复后按主备顺序重新尝试。站方的 `Retry-After` 和剩余额度响应约束调用，401/403 暂停该来源 5 分钟。缓存上限取运营者配置与有效的响应缓存指令中较短者。历史对局列表及详情保留为后续独立读取能力。
+战绩、身份映射和展示资料分别计时，每来源各有 256 项 LRU 上限。获准后可以关闭战绩缓存，单独使用身份缓存。跨专项的同源身份解析与同键战绩分别合并，身份、战绩和服务器请求共用 8 个在途查询名额。站方的 `Cache-Control`、`Age`、`Retry-After` 和剩余额度响应约束复用及调用，401/403 暂停该来源 5 分钟。
+
+启用绑定证据后，`/bfbind` 照常保存 EAID。首次核实当前名称和专项 PID 后，绑定可在重启后直接使用 PID。历史名称反查得到另一当前名称时，只对本次查询使用该身份。SQLite 的 bf-manager 绑定证据保存在可选的独立扩展表，原始绑定和 GameTools PID 保存在原表。历史对局列表及详情保留为后续独立读取能力。
 
 ### 本地装备译名资料库
 
@@ -210,7 +217,7 @@ Wheel 内置原创横幅、占位头像及 SIL OFL 许可的完整 Noto Sans SC�
 
 ## 部署与回退
 
-`0.5.0.dev0` 沿用 0.4.0 的 SQLite v2 绑定库和宿主配置。Ubuntu 24.04 原地升级、验证与回退见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
+`0.5.0.dev1` 沿用 SQLite v2 绑定库和宿主配置。可选的 bf-manager 绑定证据扩展会在更新旧库前创建备份。Ubuntu 24.04 原地升级、验证与回退见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 本地检查与打包
 

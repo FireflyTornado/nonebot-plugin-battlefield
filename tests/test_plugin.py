@@ -280,6 +280,47 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([req.path for req in self.requests], ["/bf1/all/", "/bf1/weapons/"])
         self.assertEqual(calls, ["/api/v1/bf1/stats/123", "/api/v1/bf1/stats/123/weapons"])
 
+    async def test_enabled_binding_persistence_through_onebot_and_restart(self) -> None:
+        settings = {
+            "battlefield_bf_manager_enabled": True,
+            "battlefield_bf_manager_persist_bindings": True,
+        }
+        self.enterContext(
+            patch.object(plugin.module, "config", plugin.module.config.model_copy(update=settings))
+        )
+        calls = []
+
+        def bfm(request):
+            path = request.url.path
+            calls.append(path)
+            identity = {"persona_id": 123, "display_name": "DemoPlayer"}
+            if path.endswith("players/search"):
+                content = {"personas": [identity]}
+            elif "/players/" in path:
+                content = identity
+            else:
+                content = {"summary": {"persona_id": 123, "kills": 5, "deaths": 1}}
+            return httpx.Response(200, json=content)
+
+        with (
+            patch.dict(environ, {"BATTLEFIELD_BF_MANAGER_API_KEY": "process-test-token"}),
+            patch(
+                "nonebot_plugin_battlefield.bf1.BFManagerClient",
+                partial(BFManagerClient, transport=httpx.MockTransport(bfm)),
+            ),
+        ):
+            await self.start_plugin()
+            self.assertIn("已绑定", await self.message("/bfbind DemoPlayer", group_id=1))
+            self.assertEqual(calls, [])
+            self.assertIn("击杀 5", await self.message("/bf1 stats --text", group_id=1))
+            self.assertEqual(len(calls), 3)
+            await plugin.module.shutdown()
+            await self.start_plugin()
+            calls.clear()
+            self.assertIn("bf-manager", await self.message("/bf1 stats --text", group_id=1))
+            self.assertEqual(calls, ["/api/v1/bf1/stats/123"])
+            self.assertEqual(self.requests, [])
+
     async def test_missing_font_uses_text_without_an_extra_request(self) -> None:
         self.enable_images(battlefield_image_font_path=self.db_path.parent / "missing.ttf")
         await self.start_plugin()

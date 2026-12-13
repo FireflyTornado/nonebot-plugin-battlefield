@@ -68,7 +68,6 @@ class GameToolsPlayerProvider:
         language: str,
         *,
         single_request: bool = False,
-        resolve_first: bool = False,
     ) -> PlayerSnapshot:
         if scope.game != "bf1" or scope.source != self.source:
             raise GameToolsError(Failure.IDENTITY_MISMATCH)
@@ -89,7 +88,6 @@ class GameToolsPlayerProvider:
                 path,
                 params,
                 single_request=single_request,
-                resolve_first=resolve_first,
             )
 
         data = response.data
@@ -108,18 +106,17 @@ class GameToolsPlayerProvider:
         )
 
     async def _resolve_name(
-        self, scope: PlayerScope, name: str, *, retry: bool
+        self, scope: PlayerScope, name: str
     ) -> tuple[PlayerIdentity, str | None, float | None]:
         response = await self._client.get_response(
             f"{scope.game}/player/",
             {"name": name, "platform": scope.platform, "skip_battlelog": "true"},
-            retry=retry,
         )
         data = response.data
         if not _matches_name(data, name):
             raise GameToolsError(Failure.IDENTITY_MISMATCH)
         return (
-            _verify_identity(data, scope, strict=not retry),
+            _verify_identity(data, scope),
             asset_url(data.get("avatar")),
             response.cache_until,
         )
@@ -132,39 +129,40 @@ class GameToolsPlayerProvider:
         params: dict[str, str],
         *,
         single_request: bool,
-        resolve_first: bool,
     ) -> tuple[JSONResponse, PlayerIdentity]:
         response = None
-        if not resolve_first:
-            try:
-                response = await self._client.get_response(
-                    path, params | {"name": name}, retry=not single_request
-                )
-            except GameToolsError as exc:
-                if single_request or exc.reason is not Failure.NOT_FOUND:
-                    raise
-            if response is not None and _matches_name(response.data, name):
-                if single_request or positive_id(response.data.get("id")):
-                    return response, _verify_identity(response.data, scope, strict=single_request)
-            if single_request and response is not None and response.data.get("id") is None:
-                raise GameToolsError(Failure.INVALID_DATA)
+        try:
+            response = await self._client.get_response(
+                path, params | {"name": name}, retry=not single_request
+            )
+        except GameToolsError as exc:
+            if single_request or exc.reason is not Failure.NOT_FOUND:
+                raise
+        if single_request:
+            assert response is not None
+            identity = _verify_identity(response.data, scope, strict=True)
+            if not _matches_name(response.data, name):
+                raise GameToolsError(Failure.IDENTITY_MISMATCH)
+            return response, identity
+        if (
+            response is not None
+            and _matches_name(response.data, name)
+            and positive_id(response.data.get("id"))
+        ):
+            return response, _verify_identity(response.data, scope)
 
         try:
-            resolved, avatar, identity_cap = await self._resolve_name(
-                scope, name, retry=not single_request
-            )
+            resolved, avatar, identity_cap = await self._resolve_name(scope, name)
         except GameToolsError as exc:
             if response is not None and exc.reason is Failure.NOT_FOUND:
                 raise GameToolsError(Failure.IDENTITY_MISMATCH) from None
             raise
         if response is None or positive_id(response.data.get("id")) != resolved.persona_id:
-            if single_request and response is not None:
-                raise GameToolsError(Failure.IDENTITY_MISMATCH)
             response = await self._client.get_response(
-                path, params | {"playerid": str(resolved.persona_id)}, retry=not single_request
+                path, params | {"playerid": str(resolved.persona_id)}
             )
         data = response.data
-        identity = _verify_identity(data, scope, resolved.persona_id, strict=single_request)
+        identity = _verify_identity(data, scope, resolved.persona_id)
         if resolved.user_id is not None:
             if identity.user_id is not None and identity.user_id != resolved.user_id:
                 raise GameToolsError(Failure.IDENTITY_MISMATCH)

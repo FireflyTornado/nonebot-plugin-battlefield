@@ -1,11 +1,11 @@
-# 0.5.0.dev0 Ubuntu 原地升级与回退
+# 0.5.0.dev1 Ubuntu 原地升级与回退
 
 ## 安装和升级
 
-在 Ubuntu 24.04 上使用实际运行 NoneBot 的 Python 3.11 或更新版本。停止 Bot，备份配置及 SQLite 绑定库。若使用 WAL，将与数据库同目录的 WAL 一起备份，或用 SQLite 在线备份创建一致副本。保留实机已验收的 0.4.0 Wheel，沿用原虚拟环境、OneBot V11 连接和工作目录。
+在 Ubuntu 24.04 上使用实际运行 NoneBot 的 Python 3.11 或更新版本。停止 Bot，备份配置及 SQLite 绑定库。若使用 WAL，将与数据库同目录的 WAL 一起备份，或用 SQLite 在线备份创建一致副本。保留正在使用的 dev0 或 0.4.0 Wheel，沿用原虚拟环境、OneBot V11 连接和工作目录。
 
 ```sh
-python -m pip install --upgrade ./nonebot_plugin_battlefield-0.5.0.dev0-py3-none-any.whl
+python -m pip install --upgrade ./nonebot_plugin_battlefield-0.5.0.dev1-py3-none-any.whl
 python -m pip check
 ```
 
@@ -22,16 +22,19 @@ python -m pip check
 - `BATTLEFIELD_NAME_CATALOG_PATH` 可指向本地已审核译名表。实际 `.env`、绑定数据库、缓存、素材及生成的词表应留在宿主数据目录。API 原始快照和评审图使用本地忽略目录，源码仓库仅保留脱敏回归 fixture。
 - 首次重启可沿用原配置，以纯 GameTools 验证查询。确认授权覆盖实际群聊后，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=true`。通过 systemd 的受限环境文件或宿主密钥工具将 `BATTLEFIELD_BF_MANAGER_API_KEY` 注入进程。密钥环境文件应由服务管理者保管，权限设为 `0600`，与 NoneBot dotenv 分开。
 - 主备顺序用 `BATTLEFIELD_PRIMARY_PROVIDER` 设置。bf-manager 缓存默认 0，正值以站方许可为准。按实际配额配置每分钟和每日预算，多个实例共用同一 Key 时须分配额度。
+- 获准分层缓存后可分别设置 `BATTLEFIELD_BF_MANAGER_IDENTITY_CACHE_TTL` 和 `BATTLEFIELD_BF_MANAGER_PROFILE_CACHE_TTL`。获准持久化身份后再开启 `BATTLEFIELD_BF_MANAGER_PERSIST_BINDINGS=true`。启用时，插件为已有数据库生成同目录的 `<库文件名>.v2-*.backup`，检查备份完整性，并在同一事务内建立证据扩展及触发器。原有表和 SQLite `user_version=2` 继续使用。
 
 ## 验证与回退
 
 1. 重启后核对版本号和启用的来源。用现有绑定及经核实的 `#PersonaID` 分别运行 `/bf1 stats` 和 `/bf1 stats --text`，核对来源标识。
 2. 在 QQ 检查武器与载具的 5/10 项列表、兵种海报及服务器视图。启用 bf-manager 后，可用已知有 Burton LMR 的玩家验证两种变体。
-3. 如需临时停用 bf-manager，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=false` 并重启。如需回退版本，停止 Bot、备份当前绑定库、撤除 bf-manager 专用配置和凭据注入，再安装保留的正式 0.4.0 Wheel。
+3. 如需临时停用 bf-manager，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=false` 并重启。回退版本时先停 Bot 并备份当前绑定库，再安装保留的 dev0 或 0.4.0 Wheel。保留当前 SQLite 文件可继续使用升级后的 EAID 与 GameTools PID。dev0 和 0.4.0 会读取原绑定表；重新升级 dev1 后可按授权配置复用仍符合条件的 bf-manager 证据。
 
 ```sh
-python -m pip install --force-reinstall --no-deps ./nonebot_plugin_battlefield-0.4.0-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./nonebot_plugin_battlefield-0.5.0.dev0-py3-none-any.whl
 python -m pip check
 ```
 
-使用命令中的 `--no-deps` 前，确认宿主已有回退版本需要的全部依赖。重启后核对版本与已有绑定。
+回到 0.4.0 时替换 Wheel 文件名，并撤除 bf-manager 专用配置和凭据注入。使用 `--no-deps` 前确认宿主已有回退版本需要的全部依赖。重启后核对版本与已有绑定。
+
+只有需要将数据库恢复到扩展前状态时才使用 `.v2-*.backup`。先在停机状态保留当前库及其配套 WAL／SHM 文件，将备份复制为一个独立的新数据库文件并用 `PRAGMA quick_check` 验证，再把 `BATTLEFIELD_DB_PATH` 指向该文件。该文件以备份时间为界，之后新增或更新的绑定应从当前库保留。dev1 从 v1 直接升级时先创建 `.v1-*.backup`。

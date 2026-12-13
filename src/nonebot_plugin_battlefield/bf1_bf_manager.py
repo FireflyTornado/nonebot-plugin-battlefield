@@ -1,12 +1,11 @@
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from time import monotonic
+from time import monotonic, time
 
 from .bf1_details import MAX_DETAIL_ROWS, MAX_EQUIPMENT_NAME, DetailStats, VehicleStats, WeaponStats
 from .bf1_provider import (
     Player,
-    PlayerFetchError,
     PlayerIdentity,
     PlayerQueryKind,
     PlayerScope,
@@ -38,6 +37,7 @@ class BFManagerProfile:
     name: str | None
     avatar_url: str | None
     cache_until: float | None
+    verified_at: float = 0
 
 
 def _section(data: dict[str, object], name: str) -> dict[str, object]:
@@ -264,6 +264,7 @@ class BFManagerPlayerProvider:
             name,
             asset_url(profile.data.get("avatar_url")),
             min(caps, default=None),
+            time(),
         )
 
     async def fetch_player(
@@ -284,19 +285,14 @@ class BFManagerPlayerProvider:
         else:
             profile = await self.resolve_identity(scope, player)
         path = f"bf1/stats/{profile.identity.persona_id}"
-        try:
-            response = await self._client.get_json(path if kind == "stats" else f"{path}/{kind}")
-            result = self._parse_specialty(response.data, profile, kind)
-            if (
-                direct_pid
-                and isinstance(result, BF1Stats)
-                and (result.kills is None or result.deaths is None)
-            ):
-                raise GameToolsError(Failure.INVALID_DATA)
-        except GameToolsError as exc:
-            if direct_pid and isinstance(player, str):
-                raise PlayerFetchError(exc.reason, profile.identity) from None
-            raise
+        response = await self._client.get_json(path if kind == "stats" else f"{path}/{kind}")
+        result = self._parse_specialty(response.data, profile, kind)
+        if (
+            direct_pid
+            and isinstance(result, BF1Stats)
+            and (result.kills is None or result.deaths is None)
+        ):
+            raise GameToolsError(Failure.INVALID_DATA)
         caps = [cap for cap in (profile.cache_until, response.cache_until) if cap is not None]
         remaining = max(0, min(caps) - monotonic()) if caps else None
         return PlayerSnapshot(profile.identity, result, remaining)

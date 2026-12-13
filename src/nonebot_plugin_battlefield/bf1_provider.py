@@ -4,7 +4,6 @@ from typing import Literal, Protocol
 from .bf1_aggregate import BF1Aggregate
 from .bf1_details import DetailKind, DetailStats
 from .bf1_stats import BF1Stats
-from .gametools import Failure, GameToolsError
 
 Player = str | int
 QueryKind = Literal["stats"] | DetailKind
@@ -25,12 +24,6 @@ class PlayerIdentity:
     scope: PlayerScope
     persona_id: int
     user_id: int | None
-
-
-class PlayerFetchError(GameToolsError):
-    def __init__(self, reason: Failure, identity: PlayerIdentity) -> None:
-        super().__init__(reason)
-        self.identity = identity
 
 
 @dataclass(frozen=True, slots=True)

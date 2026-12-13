@@ -6,7 +6,12 @@ from contextlib import closing
 from pathlib import Path
 
 from nonebot_plugin_battlefield.bindings import BindingService, InvalidEAID
-from nonebot_plugin_battlefield.database import APPLICATION_ID, SCHEMA_VERSION, BindingDatabase
+from nonebot_plugin_battlefield.database import (
+    APPLICATION_ID,
+    SCHEMA_VERSION,
+    BindingDatabase,
+    VerifiedBinding,
+)
 
 USER = ("OneBot V11", "10001")
 
@@ -77,3 +82,83 @@ class BindingTests(unittest.IsolatedAsyncioTestCase):
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
         with self.assertRaises(sqlite3.DatabaseError):
             await self.database.initialize()
+
+    async def test_v2_extension_backs_up_once_and_allows_legacy_reads_and_writes(self) -> None:
+        await self.bindings.bind(USER, "SavedPlayer")
+        await self.bindings.remember(USER, "SavedPlayer", "ps4", 44)
+        await self.database.initialize(verified_bindings=True)
+        await self.database.initialize(verified_bindings=True)
+        backups = list(self.path.parent.glob(f"{self.path.name}.v2-*.backup"))
+        self.assertEqual(len(backups), 1)
+        with closing(sqlite3.connect(backups[0])) as backup:
+            self.assertEqual(backup.execute("PRAGMA quick_check").fetchall(), [("ok",)])
+            self.assertEqual(backup.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(
+                backup.execute("SELECT eaid FROM bindings").fetchall(), [("SavedPlayer",)]
+            )
+            self.assertIsNone(
+                backup.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name = 'bf_manager_bindings'"
+                ).fetchone()
+            )
+        state = await self.bindings.lookup_verified(USER)
+        await self.bindings.remember_verified(
+            USER, state, VerifiedBinding(45, "SavedPlayer", 100, None)
+        )
+        legacy = BindingService(BindingDatabase(self.path))
+        await legacy.database.initialize()
+        self.assertEqual(await legacy.lookup(USER, "ps4"), ("SavedPlayer", 44))
+        self.assertEqual(await legacy.lookup(USER, "pc"), ("SavedPlayer", None))
+        self.assertEqual(await legacy.bind(USER, "ChangedPlayer"), "replaced")
+        self.assertEqual(await legacy.bind(USER, "SavedPlayer"), "replaced")
+        self.assertIsNone((await self.bindings.lookup_verified(USER)).verified)
+        await self.bindings.remember_verified(
+            USER, state, VerifiedBinding(45, "SavedPlayer", 100, None)
+        )
+        self.assertIsNone((await self.bindings.lookup_verified(USER)).verified)
+        await legacy.unbind(USER)
+        await legacy.bind(USER, "SavedPlayer")
+        self.assertNotEqual((await self.bindings.lookup_verified(USER)).revision, state.revision)
+
+    async def test_v2_extension_rolls_back_on_failed_validation(self) -> None:
+        await self.bindings.bind(USER, "KeptPlayer")
+
+        class FailingDatabase(BindingDatabase):
+            @staticmethod
+            def _check_extension(conn):
+                raise sqlite3.DatabaseError("fixture validation failure")
+
+        with self.assertRaises(sqlite3.DatabaseError):
+            await FailingDatabase(self.path).initialize(verified_bindings=True)
+        self.assertEqual(await self.bindings.get(USER), "KeptPlayer")
+        with closing(sqlite3.connect(self.path)) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertIsNone(
+                conn.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name = 'bf_manager_bindings'"
+                ).fetchone()
+            )
+        await self.database.initialize(verified_bindings=True)
+        self.assertEqual((await self.bindings.lookup_verified(USER)).eaid, "KeptPlayer")
+
+    async def test_persistent_pc_evidence_cannot_overwrite_conflicting_binding(self) -> None:
+        await self.database.initialize(verified_bindings=True)
+        await self.bindings.bind(USER, "SavedPlayer")
+        state = await self.bindings.lookup_verified(USER)
+        await self.bindings.remember_verified(
+            USER, state, VerifiedBinding(2, "SavedPlayer", 100, None)
+        )
+        await self.bindings.remember_verified(
+            USER, state, VerifiedBinding(3, "SavedPlayer", 101, None)
+        )
+        await self.bindings.remember(USER, "SavedPlayer", "pc", 3, revision=state.revision)
+        self.assertEqual((await self.bindings.lookup_verified(USER)).verified.persona_id, 2)
+        self.assertIsNone((await self.bindings.lookup_verified(USER)).legacy_pid)
+        other = ("OneBot V11", "10002")
+        await self.bindings.bind(other, "SavedPlayer")
+        await self.bindings.remember(other, "SavedPlayer", "pc", 4)
+        state = await self.bindings.lookup_verified(other)
+        await self.bindings.remember_verified(
+            other, state, VerifiedBinding(2, "SavedPlayer", 101, None)
+        )
+        self.assertIsNone((await self.bindings.lookup_verified(other)).verified)

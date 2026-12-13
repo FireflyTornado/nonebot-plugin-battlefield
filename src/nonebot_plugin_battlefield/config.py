@@ -30,6 +30,8 @@ class Config(BaseModel):
     battlefield_default_platform: Literal["pc", "ps4", "xboxone"] = "pc"
     battlefield_default_language: str = Field(default="zh-tw", pattern=r"^[a-zA-Z0-9-]{2,35}$")
     battlefield_cache_ttl: float = Field(default=60, ge=0, le=3600)
+    battlefield_identity_cache_ttl: float | None = Field(default=None, ge=0, le=86400)
+    battlefield_profile_cache_ttl: float | None = Field(default=None, ge=0, le=86400)
     battlefield_server_cache_ttl: float = Field(default=10, ge=0, le=300)
     battlefield_status_cache_ttl: float = Field(default=30, ge=0, le=300)
     battlefield_primary_provider: Literal["bf-manager", "gametools"] = "bf-manager"
@@ -38,6 +40,9 @@ class Config(BaseModel):
     battlefield_bf_manager_api_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
     battlefield_bf_manager_request_timeout: float = Field(default=10, gt=0, le=60)
     battlefield_bf_manager_cache_ttl: float = Field(default=0, ge=0, le=3600)
+    battlefield_bf_manager_identity_cache_ttl: float | None = Field(default=None, ge=0, le=86400)
+    battlefield_bf_manager_profile_cache_ttl: float | None = Field(default=None, ge=0, le=86400)
+    battlefield_bf_manager_persist_bindings: bool = False
     battlefield_bf_manager_requests_per_minute: int = Field(default=60, ge=1)
     battlefield_bf_manager_requests_per_day: int = Field(default=2000, ge=1)
     battlefield_db_path: Path = Path("data/battlefield/bindings.sqlite3")

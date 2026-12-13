@@ -116,7 +116,9 @@ async def startup() -> None:
         except (ImportError, OSError, ValueError) as exc:
             logger.warning("[Battlefield] 图片服务初始化失败（{}）", type(exc).__name__)
     try:
-        await database.initialize()
+        await database.initialize(
+            verified_bindings=bf1_service is not None and bf1_service.uses_verified_bindings
+        )
         bindings = BindingService(database)
         if bf1_service is not None:
             bf1_service.bindings = bindings

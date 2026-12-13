@@ -5,18 +5,22 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
-from time import monotonic
-from typing import cast
+from time import monotonic, time
+from typing import Generic, TypeVar, cast
 
 from nonebot import logger
 
 from .bf1_aggregate import BF1Aggregate, SectionState
-from .bf1_bf_manager import BF_MANAGER_SOURCE, SUPPORTED_VIEWS, BFManagerPlayerProvider
+from .bf1_bf_manager import (
+    BF_MANAGER_SOURCE,
+    SUPPORTED_VIEWS,
+    BFManagerPlayerProvider,
+    BFManagerProfile,
+)
 from .bf1_details import DetailStats, equipment_identity, equipment_matches
 from .bf1_gametools import ENDPOINTS, GAMETOOLS_SOURCE, GameToolsPlayerProvider
 from .bf1_provider import (
     Player,
-    PlayerFetchError,
     PlayerIdentity,
     PlayerProvider,
     PlayerQueryKind,
@@ -42,7 +46,7 @@ from .bf1_vehicles import summarize_vehicles
 from .bf_manager import BFManagerClient
 from .bindings import BindingService, validate_eaid
 from .config import Config
-from .database import UserKey
+from .database import BindingState, UserKey, VerifiedBinding
 from .gametools import Failure, GameToolsClient, GameToolsError
 from .names import HAN
 
@@ -95,11 +99,21 @@ class RoutedLookup:
     reuse_aggregate: bool
     equipment_name: str | None
     by_category: bool
+    expected_pid: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class RoutedResult:
+    result: PlayerResult
+    proof: BFManagerProfile | None = None
+
+
+SharedResult = TypeVar("SharedResult")
 
 
 @dataclass(slots=True)
-class RoutedRequest:
-    task: asyncio.Task[PlayerResult]
+class SharedRequest(Generic[SharedResult]):
+    task: asyncio.Task[SharedResult]
     waiters: int = 0
 
 
@@ -120,6 +134,13 @@ class CachedProfile:
     user_id: int | None
     name: str | None
     avatar_url: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CachedName:
+    expires_at: float
+    identity: PlayerIdentity
+    proof: BFManagerProfile | None = None
 
 
 def parse_player(player: Player) -> Player:
@@ -188,20 +209,26 @@ class BF1Service:
         self.server_ttl = config.battlefield_server_cache_ttl
         self.status_ttl = config.battlefield_status_cache_ttl
         self._shadow_ttl = config.battlefield_bf_manager_cache_ttl
+        self._persist_bindings = config.battlefield_bf_manager_persist_bindings
+        self._identity_ttls = {
+            GAMETOOLS_SOURCE: config.battlefield_identity_cache_ttl,
+            BF_MANAGER_SOURCE: config.battlefield_bf_manager_identity_cache_ttl,
+        }
+        self._profile_ttls = {
+            GAMETOOLS_SOURCE: config.battlefield_profile_cache_ttl,
+            BF_MANAGER_SOURCE: config.battlefield_bf_manager_profile_cache_ttl,
+        }
         self._cache: OrderedDict[Lookup, CachedResult] = OrderedDict()
-        self._names: OrderedDict[tuple[PlayerScope, str], tuple[float, PlayerIdentity]] = (
-            OrderedDict()
-        )
+        self._names: OrderedDict[tuple[PlayerScope, str], CachedName] = OrderedDict()
         self._shadow_cache: OrderedDict[Lookup, CachedResult] = OrderedDict()
-        self._shadow_names: OrderedDict[tuple[PlayerScope, str], tuple[float, PlayerIdentity]] = (
-            OrderedDict()
-        )
+        self._shadow_names: OrderedDict[tuple[PlayerScope, str], CachedName] = OrderedDict()
         self._profiles: dict[str, OrderedDict[tuple[PlayerScope, int], CachedProfile]] = {
             GAMETOOLS_SOURCE: OrderedDict(),
             BF_MANAGER_SOURCE: OrderedDict(),
         }
         self._in_flight: dict[Lookup, asyncio.Task[Result]] = {}
-        self._routing: dict[RoutedLookup, RoutedRequest] = {}
+        self._routing: dict[RoutedLookup, SharedRequest[RoutedResult]] = {}
+        self._identity_flights: dict[tuple[PlayerScope, str], SharedRequest[BFManagerProfile]] = {}
         self._closed = False
 
     async def stats_for(self, user: UserKey | None, eaid: Player | None = None) -> BF1Stats:
@@ -213,6 +240,10 @@ class BF1Service:
     @property
     def uses_provider_routing(self) -> bool:
         return self._dual_source
+
+    @property
+    def uses_verified_bindings(self) -> bool:
+        return self._dual_source and self._persist_bindings and self.platform == "pc"
 
     async def shadow_query(self, player: Player, kind: QueryKind) -> QueryResult:
         """Run an explicit, read-only bf-manager query outside the command handlers."""
@@ -254,6 +285,8 @@ class BF1Service:
             ),
         )
         await self._remember_binding(binding, result.persona_id, key.scope)
+        if result.persona_id is not None and self._profile_ttls.get(key.scope.source) is not None:
+            return self._display_profile(key.scope, result, result.persona_id, None)
         return result
 
     async def aggregate_for(
@@ -359,45 +392,97 @@ class BF1Service:
         equipment_name: str | None = None,
         by_category: bool = False,
     ) -> PlayerResult:
-        player, binding = await self._selector(user, player)
+        state = None
+        anchor = None
+        expected_pid = None
+        if player is None and user is not None and self.uses_verified_bindings:
+            if self.bindings is None:
+                raise sqlite3.OperationalError("Battlefield bindings unavailable")
+            state = await self.bindings.lookup_verified(user)
+            if state is None:
+                raise NoBinding
+            anchor = state.verified
+            if anchor is not None:
+                expected_pid = anchor.persona_id
+                if state.legacy_pid not in (None, expected_pid):
+                    raise GameToolsError(Failure.IDENTITY_MISMATCH)
+                if anchor.expires_at is not None and anchor.expires_at <= time():
+                    anchor = None
+            player = parse_player(state.legacy_pid or (anchor.persona_id if anchor else state.eaid))
+            binding = None
+        else:
+            player, binding = await self._selector(user, player)
         if self._closed:
             raise GameToolsError(Failure.API_UNAVAILABLE)
         key = RoutedLookup(
-            player, kind, self.platform, self.language, reuse_aggregate, equipment_name, by_category
+            player,
+            kind,
+            self.platform,
+            self.language,
+            reuse_aggregate,
+            equipment_name,
+            by_category,
+            expected_pid,
         )
         request = self._routing.get(key)
         if request is None or request.task.done():
-            request = RoutedRequest(asyncio.create_task(self._route(key)))
+            request = SharedRequest(asyncio.create_task(self._route(key)))
             self._routing[key] = request
             request.task.add_done_callback(partial(self._route_complete, key))
         request.waiters += 1
         try:
-            result = await asyncio.shield(request.task)
+            routed = await asyncio.shield(request.task)
         finally:
             request.waiters -= 1
             if request.waiters == 0 and not request.task.done():
                 request.task.cancel()
                 if self._routing.get(key) is request:
                     del self._routing[key]
+        result = routed.result
         model = result.stats if isinstance(result, BF1Aggregate) else result
         if model.source == "GameTools":
+            if (
+                state is not None
+                and user is not None
+                and state.verified is None
+                and state.legacy_pid is None
+            ):
+                await self._remember_binding(
+                    (user, state.eaid),
+                    model.persona_id,
+                    PlayerScope("bf1", key.platform, GAMETOOLS_SOURCE),
+                    revision=state.revision,
+                )
             await self._remember_binding(
                 binding, model.persona_id, PlayerScope("bf1", key.platform, GAMETOOLS_SOURCE)
             )
+        elif state is not None and user is not None and routed.proof is not None:
+            await self._remember_verified(user, state, routed.proof)
+        if (
+            anchor is not None
+            and isinstance(model, (BF1Stats, DetailStats))
+            and (
+                model.source == anchor.source
+                and model.player_name == f"#{anchor.persona_id}"
+                and time() - anchor.verified_at < self._profile_ttl(anchor.source)
+            )
+        ):
+            display = replace(model, player_name=anchor.display_name)
+            result = replace(result, stats=display) if isinstance(result, BF1Aggregate) else display
         return result
 
-    def _route_complete(self, key: RoutedLookup, task: asyncio.Task[PlayerResult]) -> None:
+    def _route_complete(self, key: RoutedLookup, task: asyncio.Task[RoutedResult]) -> None:
         if (request := self._routing.get(key)) is not None and request.task is task:
             del self._routing[key]
         if not task.cancelled():
             task.exception()
 
-    async def _route(self, route: RoutedLookup) -> PlayerResult:
+    async def _route(self, route: RoutedLookup) -> RoutedResult:
         selector = route.player
         scopes = [PlayerScope("bf1", route.platform, source) for source in self._order]
         capable = [scope for scope in scopes if self._supports(scope, route.kind)]
         failure: Failure | None = None
-        unmatched: DetailStats | None = None
+        unmatched: RoutedResult | None = None
         for scope in capable:
             is_gametools = scope.source == GAMETOOLS_SOURCE
             language = route.language
@@ -409,20 +494,34 @@ class BF1Service:
                 if isinstance(key.player, int) and key.player != selector:
                     raise GameToolsError(Failure.IDENTITY_MISMATCH)
                 key = replace(key, player=selector)
+            fresh_profile = None
+            proof = None
             try:
+                if not is_gametools:
+                    if isinstance(key.player, str):
+                        fresh_profile = await self._resolve_bf_manager(scope, key.player)
+                        proof = fresh_profile
+                        selector = fresh_profile.identity.persona_id
+                        key = replace(key, player=selector)
+                    elif isinstance(route.player, str):
+                        known = self._cached_name(scope, route.player)
+                        proof = known.proof if known is not None else None
+                if isinstance(key.player, int) and route.expected_pid not in (None, key.player):
+                    raise GameToolsError(Failure.IDENTITY_MISMATCH)
                 result = cast(
                     PlayerResult,
                     await self._query(
                         key,
                         reuse_aggregate=route.reuse_aggregate,
                         expected_user_id=expected,
-                        resolve_first=is_gametools and failure is Failure.NOT_FOUND,
                     ),
                 )
                 model = result.stats if isinstance(result, BF1Aggregate) else result
                 if model.persona_id is not None:
+                    if route.expected_pid not in (None, model.persona_id):
+                        raise GameToolsError(Failure.IDENTITY_MISMATCH)
                     selector = model.persona_id
-                    display = self._display_profile(scope, model, model.persona_id)
+                    display = self._display_profile(scope, model, model.persona_id, fresh_profile)
                     if display is not model:
                         result = (
                             replace(result, stats=display)
@@ -441,16 +540,14 @@ class BF1Service:
                     and not equipment_matches(result.entries, route.equipment_name)
                 ):
                     if unmatched is None:
-                        unmatched = result
+                        unmatched = RoutedResult(result, proof)
                     continue
             except GameToolsError as exc:
                 if exc.reason not in RECOVERABLE:
                     raise
                 if exc.reason is Failure.INVALID_DATA:
                     logger.warning("[Battlefield] {} 的 {} 响应异常", scope.source, route.kind)
-                if isinstance(exc, PlayerFetchError):
-                    selector = exc.identity.persona_id
-                elif isinstance(key.player, int):
+                if isinstance(key.player, int):
                     selector = key.player
                 if failure is None or failure is Failure.NOT_FOUND:
                     failure = exc.reason
@@ -461,18 +558,85 @@ class BF1Service:
                     if isinstance(result, BF1Aggregate)
                     else replace(result, used_backup=True)
                 )
-            return result
+            return RoutedResult(result, proof)
         if unmatched is not None:
             return unmatched
         raise GameToolsError(failure or Failure.UNSUPPORTED)
 
-    def _display_profile(self, scope: PlayerScope, model: QueryResult, pid: int) -> QueryResult:
+    def _display_profile(
+        self, scope: PlayerScope, model: QueryResult, pid: int, fresh: BFManagerProfile | None
+    ) -> QueryResult:
         profile = self._profile(scope, pid)
-        name = model.player_name or (profile.name if profile else None) or f"#{pid}"
-        avatar = model.avatar_url or (profile.avatar_url if profile else None)
+        name = (
+            (fresh.name if fresh else None)
+            or model.player_name
+            or (profile.name if profile else None)
+            or f"#{pid}"
+        )
+        avatar = (
+            model.avatar_url
+            or (fresh.avatar_url if fresh else None)
+            or (profile.avatar_url if profile else None)
+        )
         if (name, avatar) == (model.player_name, model.avatar_url):
             return model
         return replace(model, player_name=name, avatar_url=avatar)
+
+    async def _resolve_bf_manager(self, scope: PlayerScope, name: str) -> BFManagerProfile:
+        provider = self._shadow_provider
+        if self._closed or provider is None:
+            raise GameToolsError(Failure.API_UNAVAILABLE)
+        key = (scope, name.casefold())
+        request = self._identity_flights.get(key)
+        while request is not None and request.task.cancelling() and not request.task.done():
+            await asyncio.wait((request.task,))
+            if self._closed:
+                raise GameToolsError(Failure.API_UNAVAILABLE)
+            request = self._identity_flights.get(key)
+        if request is None or request.task.done():
+            if request is not None:
+                del self._identity_flights[key]
+            if self._in_flight_count() >= MAX_IN_FLIGHT:
+                raise GameToolsError(Failure.BUSY)
+            request = SharedRequest(
+                asyncio.create_task(self._fetch_bf_manager_identity(provider, scope, name))
+            )
+            self._identity_flights[key] = request
+            request.task.add_done_callback(partial(self._complete_identity, key))
+        request.waiters += 1
+        try:
+            return await asyncio.shield(request.task)
+        finally:
+            request.waiters -= 1
+            if request.waiters == 0 and not request.task.done():
+                request.task.cancel()
+
+    def _complete_identity(
+        self, key: tuple[PlayerScope, str], task: asyncio.Task[BFManagerProfile]
+    ) -> None:
+        if (request := self._identity_flights.get(key)) is not None and request.task is task:
+            del self._identity_flights[key]
+        if not task.cancelled():
+            task.exception()
+
+    async def _fetch_bf_manager_identity(
+        self, provider: BFManagerPlayerProvider, scope: PlayerScope, name: str
+    ) -> BFManagerProfile:
+        profile = await provider.resolve_identity(scope, name)
+        if profile.identity.scope != scope or positive_id(profile.identity.persona_id) is None:
+            raise GameToolsError(Failure.IDENTITY_MISMATCH)
+        observed = monotonic()
+        # A reverse lookup can verify a historical result for this request. It cannot renew its alias.
+        if profile.name and profile.name.casefold() == name.casefold():
+            expires = self._expiry(observed, self._identity_ttl(scope.source), profile.cache_until)
+            self._cache_name(name, profile.identity, expires, replace(profile, avatar_url=None))
+        self._verify_profile(
+            profile.identity,
+            profile.name,
+            profile.avatar_url,
+            self._expiry(observed, self._profile_ttl(scope.source), profile.cache_until),
+        )
+        return profile
 
     async def _player_lookup(
         self, kind: PlayerQueryKind, user: UserKey | None, player: Player | None
@@ -509,33 +673,84 @@ class BF1Service:
         self, scope: PlayerScope, kind: PlayerQueryKind, player: Player, language: str
     ) -> tuple[PlayerLookup, int | None]:
         expected_user_id = None
-        if isinstance(player, str):
-            names = self._names_for(scope)
-            name_key = (scope, player.casefold())
-            if (known := names.get(name_key)) is not None:
-                expires, identity = known
-                if expires > monotonic():
-                    names.move_to_end(name_key)
-                    player = identity.persona_id
-                    expected_user_id = identity.user_id
-                else:
-                    del names[name_key]
+        if isinstance(player, str) and (known := self._cached_name(scope, player)) is not None:
+            player = known.identity.persona_id
+            expected_user_id = known.identity.user_id
         return PlayerLookup(scope, kind, player, language), expected_user_id
 
-    def _names_for(
-        self, scope: PlayerScope
-    ) -> OrderedDict[tuple[PlayerScope, str], tuple[float, PlayerIdentity]]:
+    def _names_for(self, scope: PlayerScope) -> OrderedDict[tuple[PlayerScope, str], CachedName]:
         return self._shadow_names if scope.source == BF_MANAGER_SOURCE else self._names
 
+    def _cached_name(self, scope: PlayerScope, name: str) -> CachedName | None:
+        names = self._names_for(scope)
+        key = (scope, name.casefold())
+        if (record := names.get(key)) is not None:
+            if record.expires_at <= monotonic():
+                del names[key]
+                return None
+            names.move_to_end(key)
+        return record
+
+    def _identity_ttl(self, source: str) -> float:
+        ttl = self._identity_ttls.get(source)
+        return ttl if ttl is not None else self._stats_ttl(source)
+
+    def _profile_ttl(self, source: str) -> float:
+        ttl = self._profile_ttls.get(source)
+        return ttl if ttl is not None else self._stats_ttl(source)
+
+    def _stats_ttl(self, source: str) -> float:
+        return self._shadow_ttl if source == BF_MANAGER_SOURCE else self.ttl
+
+    @staticmethod
+    def _expiry(observed: float, ttl: float, cap: float | None) -> float:
+        expires = observed + ttl
+        return min(expires, cap) if cap is not None else expires
+
     async def _remember_binding(
-        self, binding: tuple[UserKey, str] | None, persona_id: int | None, scope: PlayerScope
+        self,
+        binding: tuple[UserKey, str] | None,
+        persona_id: int | None,
+        scope: PlayerScope,
+        *,
+        revision: bytes | None = None,
     ) -> None:
         if binding is not None and persona_id is not None and self.bindings is not None:
             user, eaid = binding
             try:
-                await self.bindings.remember(user, eaid, scope.platform, persona_id)
+                if revision is None:
+                    await self.bindings.remember(user, eaid, scope.platform, persona_id)
+                else:
+                    await self.bindings.remember(
+                        user, eaid, scope.platform, persona_id, revision=revision
+                    )
             except sqlite3.Error as exc:
                 logger.warning("[Battlefield] 无法保存已验证的绑定身份（{}）", type(exc).__name__)
+
+    async def _remember_verified(
+        self, user: UserKey, state: BindingState, profile: BFManagerProfile
+    ) -> None:
+        scope = profile.identity.scope
+        if (
+            self.bindings is None
+            or scope != PlayerScope("bf1", "pc", BF_MANAGER_SOURCE)
+            or not profile.name
+            or profile.name.casefold() != state.eaid.casefold()
+        ):
+            return
+        expires_at = None
+        if profile.cache_until is not None:
+            remaining = profile.cache_until - monotonic()
+            if remaining <= 0:
+                return
+            expires_at = time() + remaining
+        proof = VerifiedBinding(
+            profile.identity.persona_id, profile.name, profile.verified_at, expires_at
+        )
+        try:
+            await self.bindings.remember_verified(user, state, proof)
+        except sqlite3.Error as exc:
+            logger.warning("[Battlefield] 无法保存 bf-manager 绑定证据（{}）", type(exc).__name__)
 
     async def query_server(self, request: ServerRequest) -> ServerResult:
         kind, params = server_request(request, self.platform, self.language)
@@ -578,7 +793,6 @@ class BF1Service:
         *,
         reuse_aggregate: bool = False,
         expected_user_id: int | None = None,
-        resolve_first: bool = False,
     ) -> Result:
         if self._closed:
             raise GameToolsError(Failure.API_UNAVAILABLE)
@@ -601,12 +815,15 @@ class BF1Service:
                 and self._shadow_provider.rate_limited
             ):
                 raise GameToolsError(Failure.RATE_LIMITED)
-            if len(self._in_flight) >= MAX_IN_FLIGHT:
+            if self._in_flight_count() >= MAX_IN_FLIGHT:
                 raise GameToolsError(Failure.BUSY)
-            task = asyncio.create_task(self._fetch(key, expected_user_id, resolve_first))
+            task = asyncio.create_task(self._fetch(key, expected_user_id))
             self._in_flight[key] = task
             task.add_done_callback(partial(self._complete, key))
         return _check_result_account(await asyncio.shield(task), expected_user_id)
+
+    def _in_flight_count(self) -> int:
+        return len(self._in_flight) + len(self._identity_flights)
 
     def _complete(self, key: Lookup, task: asyncio.Task[Result]) -> None:
         if self._in_flight.get(key) is task:
@@ -614,9 +831,7 @@ class BF1Service:
         if not task.cancelled():
             task.exception()
 
-    async def _fetch(
-        self, key: Lookup, expected_user_id: int | None, resolve_first: bool
-    ) -> Result:
+    async def _fetch(self, key: Lookup, expected_user_id: int | None) -> Result:
         result: Result
         if isinstance(key, ServerLookup):
             path = f"{key.game}/{SERVER_ENDPOINTS[key.kind]}/"
@@ -641,14 +856,14 @@ class BF1Service:
             if self._dual_source and isinstance(provider, BFManagerPlayerProvider):
                 snapshot = await provider.fetch_player(*args, direct_pid=True)
             elif self._dual_source and isinstance(provider, GameToolsPlayerProvider):
-                snapshot = await provider.fetch_player(
-                    *args, single_request=True, resolve_first=resolve_first
-                )
+                snapshot = await provider.fetch_player(*args, single_request=True)
             else:
                 snapshot = await provider.fetch_player(*args)
             fetched_at = monotonic()
+            cap = None
             if snapshot.cache_ttl_cap is not None:
                 ttl = min(ttl, snapshot.cache_ttl_cap)
+                cap = fetched_at + snapshot.cache_ttl_cap
             identity = snapshot.identity
             result = snapshot.result
             model = result.stats if isinstance(result, BF1Aggregate) else result
@@ -667,13 +882,22 @@ class BF1Service:
                 )
                 if model.source != expected_source:
                     raise GameToolsError(Failure.INVALID_DATA)
-                self._verify_profile(identity, model, fetched_at + ttl if ttl > 0 else None)
+            canonical = replace(key, player=identity.persona_id)
+            if ttl > 0 and (previous := self._cached(canonical)) is not None:
+                _check_result_account(previous.result, identity.user_id)
+            if key.scope.source in self._profiles and (
+                self._dual_source or self._profile_ttls[key.scope.source] is not None
+            ):
+                self._verify_profile(
+                    identity,
+                    model.player_name,
+                    model.avatar_url,
+                    self._expiry(fetched_at, self._profile_ttl(key.scope.source), cap),
+                )
+            if isinstance(key.player, str):
+                expires = self._expiry(fetched_at, self._identity_ttl(key.scope.source), cap)
+                self._cache_name(key.player, identity, expires)
             if ttl > 0:
-                canonical = replace(key, player=identity.persona_id)
-                if (previous := self._cached(canonical)) is not None:
-                    _check_result_account(previous.result, identity.user_id)
-                if isinstance(key.player, str):
-                    self._cache_name(key.player, identity, fetched_at + ttl)
                 key = canonical
                 if key.kind != "all":
                     all_key = replace(key, kind="all")
@@ -698,48 +922,53 @@ class BF1Service:
         return profile
 
     def _verify_profile(
-        self, identity: PlayerIdentity, model: QueryResult, expires: float | None
+        self, identity: PlayerIdentity, name: str | None, avatar_url: str | None, expires: float
     ) -> None:
         scope, pid = identity.scope, identity.persona_id
         profile = self._profile(scope, pid)
         if profile is not None:
             _check_account(identity.user_id, profile.user_id)
         if (
-            expires is not None
-            and model.player_name is not None
-            and (
-                profile is None
-                or not profile.avatar_url
-                or model.avatar_url
-                or profile.name != model.player_name
-            )
+            expires > monotonic()
+            and name is not None
+            and (profile is None or not profile.avatar_url or avatar_url or profile.name != name)
         ):
             profiles = self._profiles[scope.source]
-            profiles[scope, pid] = CachedProfile(
-                expires, identity.user_id, model.player_name, model.avatar_url
-            )
+            profiles[scope, pid] = CachedProfile(expires, identity.user_id, name, avatar_url)
             profiles.move_to_end((scope, pid))
             if len(profiles) > CACHE_SIZE:
                 profiles.popitem(last=False)
 
-    def _cache_name(self, name: str, identity: PlayerIdentity, expires: float) -> None:
+    def _cache_name(
+        self,
+        name: str,
+        identity: PlayerIdentity,
+        expires: float,
+        proof: BFManagerProfile | None = None,
+    ) -> None:
+        if expires <= monotonic():
+            return
         key = (identity.scope, name.casefold())
         names = self._names_for(identity.scope)
-        if (previous := names.get(key)) is not None and previous[0] > monotonic():
-            known = previous[1]
+        if (previous := self._cached_name(identity.scope, name)) is not None:
+            known = previous.identity
             if known.persona_id != identity.persona_id:
                 raise GameToolsError(Failure.IDENTITY_MISMATCH)
             _check_account(identity.user_id, known.user_id)
             if identity.user_id is None:
                 identity = known
-        names[key] = (expires, identity)
+        names[key] = CachedName(expires, identity, proof)
         names.move_to_end(key)
         if len(names) > CACHE_SIZE:
             names.popitem(last=False)
 
     async def aclose(self) -> None:
         self._closed = True
-        tasks = [*self._in_flight.values(), *(request.task for request in self._routing.values())]
+        tasks = [
+            *self._in_flight.values(),
+            *(request.task for request in self._routing.values()),
+            *(request.task for request in self._identity_flights.values()),
+        ]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
