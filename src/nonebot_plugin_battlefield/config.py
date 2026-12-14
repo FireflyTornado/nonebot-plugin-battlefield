@@ -65,7 +65,7 @@ class Config(BaseModel):
 
     battlefield_render_workers: int = Field(default=2, ge=1, le=4)
     battlefield_render_waiting: int = Field(default=8, ge=0, le=32)
-    battlefield_render_timeout: float = Field(default=12, gt=0, le=60)
+    battlefield_render_timeout: float = Field(default=20, gt=0, le=60)
     battlefield_image_cache_dir: Path = Path("data/battlefield/image-cache")
     battlefield_image_cache_mib: int = Field(default=128, ge=0, le=1024)
     battlefield_image_assets_dir: Path | None = None
@@ -73,7 +73,7 @@ class Config(BaseModel):
     battlefield_name_catalog_path: Path | None = None
     battlefield_remote_images: bool = False
     battlefield_asset_workers: int = Field(default=4, ge=1, le=8)
-    battlefield_asset_timeout: float = Field(default=3, gt=0, le=15)
+    battlefield_asset_timeout: float = Field(default=5, gt=0, le=15)
 
     @field_validator("battlefield_display_timezone")
     @classmethod

@@ -177,6 +177,21 @@ def _check_result_account(result: Result, expected: int | None) -> Result:
     return result
 
 
+async def _gather_modules(*modules: Coroutine[Any, Any, Any]) -> list[Any]:
+    # Recoverable failures are handled inside the modules. A terminal failure
+    # (e.g. conflicting PID) must also release the remaining route waiters.
+    tasks = [asyncio.create_task(module) for module in modules]
+    try:
+        return await asyncio.gather(*tasks)
+    finally:
+        unfinished = [task for task in tasks if not task.done()]
+        for task in unfinished:
+            if not task.cancelling():
+                task.cancel()
+        if unfinished:
+            await asyncio.gather(*unfinished, return_exceptions=True)
+
+
 def _ranking(detail: DetailStats | None) -> DetailSection:
     if detail is None:
         return DetailSection(SectionState.MISSING)
@@ -244,6 +259,7 @@ class BF1Service:
             BF_MANAGER_SOURCE: OrderedDict(),
         }
         self._in_flight: dict[Lookup, asyncio.Task[Result]] = {}
+        self._fetch_waiters: dict[asyncio.Task[Result], int] = {}
         self._routing: dict[RouteKey, SharedRequest[RouteResult]] = {}
         self._identity_flights: dict[tuple[PlayerScope, str], SharedRequest[BFManagerProfile]] = {}
         self._closed = False
@@ -423,7 +439,7 @@ class BF1Service:
                 return current
             return _ranking(result)
 
-        weapons, vehicles = await asyncio.gather(section("weapons"), section("vehicles"))
+        weapons, vehicles = await _gather_modules(section("weapons"), section("vehicles"))
         return replace(base, weapons=weapons, vehicles=vehicles)
 
     def _supports(self, scope: PlayerScope, kind: PlayerQueryKind) -> bool:
@@ -651,7 +667,7 @@ class BF1Service:
                     raise
                 return exc
 
-        career, weapons, vehicles = await asyncio.gather(
+        career, weapons, vehicles = await _gather_modules(
             module("stats"), module("weapons"), module("vehicles")
         )
         details = [item for item in (weapons, vehicles) if isinstance(item, DetailStats)]
@@ -883,7 +899,15 @@ class BF1Service:
     async def _fetch_bf_manager_identity(
         self, provider: BFManagerPlayerProvider, scope: PlayerScope, name: str
     ) -> BFManagerProfile:
-        profile = await provider.resolve_identity(scope, name)
+        started = monotonic()
+        try:
+            profile = await provider.resolve_identity(scope, name)
+        finally:
+            logger.debug(
+                "[Battlefield] event=identity_lookup source={} ms={:.1f}",
+                scope.source,
+                1000 * (monotonic() - started),
+            )
         if profile.identity.scope != scope or positive_id(profile.identity.persona_id) is None:
             raise GameToolsError(Failure.IDENTITY_MISMATCH)
         observed = monotonic()
@@ -1095,17 +1119,31 @@ class BF1Service:
             # Both views use exactly the same career endpoint.
             full = await self._query(replace(key, kind="all"), expected_user_id=expected_user_id)
             return cast(BF1Aggregate, full).stats
+        source = key.scope.source if isinstance(key, PlayerLookup) else key.source
         cached = self._cached(key)
         if cached is not None:
+            logger.debug(
+                "[Battlefield] event=query_cache source={} view={} state=hit", source, key.kind
+            )
             self._cache_for(key).move_to_end(key)
             return _check_result_account(cached.result, expected_user_id)
         task = self._in_flight.get(key)
+        while task is not None and task.cancelling() and not task.done():
+            await asyncio.wait((task,))
+            if self._closed:
+                raise GameToolsError(Failure.API_UNAVAILABLE)
+            task = self._in_flight.get(key)
         if task is not None and task.done():
             del self._in_flight[key]
             task = None
         if task is None:
             if reuse_aggregate and isinstance(key, PlayerLookup):
                 if (result := self._reuse_aggregate(key)) is not None:
+                    logger.debug(
+                        "[Battlefield] event=query_cache source={} view={} state=projection",
+                        source,
+                        key.kind,
+                    )
                     return _check_result_account(result, expected_user_id)
             if (
                 isinstance(key, PlayerLookup)
@@ -1116,19 +1154,40 @@ class BF1Service:
                 raise GameToolsError(Failure.RATE_LIMITED)
             if self._in_flight_count() >= MAX_IN_FLIGHT:
                 raise GameToolsError(Failure.BUSY)
+            logger.debug(
+                "[Battlefield] event=query_cache source={} view={} state=miss", source, key.kind
+            )
             task = asyncio.create_task(self._fetch(key, expected_user_id))
             self._in_flight[key] = task
-            task.add_done_callback(partial(self._complete, key))
-        return _check_result_account(await asyncio.shield(task), expected_user_id)
+            task.add_done_callback(partial(self._complete, key, monotonic()))
+        else:
+            logger.debug(
+                "[Battlefield] event=query_cache source={} view={} state=joined", source, key.kind
+            )
+        self._fetch_waiters[task] = self._fetch_waiters.get(task, 0) + 1
+        try:
+            return _check_result_account(await asyncio.shield(task), expected_user_id)
+        finally:
+            self._fetch_waiters[task] -= 1
+            if not self._fetch_waiters[task]:
+                del self._fetch_waiters[task]
+                if not task.done() and not task.cancelling():
+                    task.cancel()
 
     def _in_flight_count(self) -> int:
         return len(self._in_flight) + len(self._identity_flights)
 
-    def _complete(self, key: Lookup, task: asyncio.Task[Result]) -> None:
+    def _complete(self, key: Lookup, started: float, task: asyncio.Task[Result]) -> None:
+        source = key.scope.source if isinstance(key, PlayerLookup) else key.source
+        logger.debug(
+            "[Battlefield] event=query_complete source={} view={} ms={:.1f} outcome={}",
+            source,
+            key.kind,
+            1000 * (monotonic() - started),
+            "cancelled" if task.cancelled() else "error" if task.exception() else "ok",
+        )
         if self._in_flight.get(key) is task:
             del self._in_flight[key]
-        if not task.cancelled():
-            task.exception()
 
     async def _fetch(self, key: Lookup, expected_user_id: int | None) -> Result:
         result: Result
@@ -1278,7 +1337,8 @@ class BF1Service:
             *(request.task for request in self._identity_flights.values()),
         ]
         for task in tasks:
-            task.cancel()
+            if not task.cancelling():
+                task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self._cache.clear()
         self._names.clear()

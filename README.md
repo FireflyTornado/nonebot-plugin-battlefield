@@ -1,6 +1,6 @@
 # nonebot-plugin-battlefield
 
-为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.4.0` 默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
+为 NoneBot2 提供战地系列共用的 EAID 绑定，以及《战地1》的玩家战绩、服务器搜索、服务器详情和在线统计。通过 OneBot V11 接收群聊和私聊消息，默认查询 PC 平台。`0.5.0rc1` 默认以 Pillow 渲染图片，支持按次或全局切换为中文纯文本。
 
 ## 指令
 
@@ -19,7 +19,7 @@
 | `/bf1 server <GameID>` | 查询服务器详情，可切换到轮换地图或设置。 | `服务器详情` |
 | `/bf1 status` | 查询指定平台的全球及各地区在线统计。 | `在线` |
 
-五种查询均支持省略玩家、填写 EAID 或填写 `#PersonaID`。省略时使用当前绑定。直接指定的玩家不会写入绑定。Persona ID 对应 GameTools 的 `playerid` 参数，接受 `1` 到 `9223372036854775807` 的 ASCII 正整数，须加 `#` 前缀且无前导零。纯数字但没有 `#` 的输入仍按 EAID 校验。
+五种玩家查询均支持省略玩家、填写 EAID 或填写 `#PersonaID`。省略时使用当前绑定。直接指定的玩家不会写入绑定。Persona ID 对应 GameTools 的 `playerid` 参数，接受 `1` 到 `9223372036854775807` 的 ASCII 正整数，须加 `#` 前缀且无前导零。纯数字但没有 `#` 的输入仍按 EAID 校验。
 
 ```text
 /bf1 stats
@@ -79,7 +79,7 @@ EAID 绑定用于快捷查询。保存时校验格式，查询时由实际使用
 
 ```sh
 python -m pip install .
-python -m pip install path/to/nonebot_plugin_battlefield-0.5.0.dev3-py3-none-any.whl
+python -m pip install path/to/nonebot_plugin_battlefield-0.5.0rc1-py3-none-any.whl
 ```
 
 ### MC-QQ-Tools
@@ -113,11 +113,11 @@ EXTERNAL_PLUGINS=["nonebot_plugin_battlefield"]
 | `BATTLEFIELD_DB_PATH` | `data/battlefield/bindings.sqlite3` | 绑定数据库。相对路径以插件加载时的宿主工作目录为基准。 |
 | `BATTLEFIELD_OUTPUT_MODE` | `image` | 管理员可设为 `text`，沿用原有文字查询。 |
 | `BATTLEFIELD_RENDER_WORKERS` / `BATTLEFIELD_RENDER_WAITING` | `2` / `8` | 并发处理图片和等待任务的额度，范围 1–4 / 0–32。 |
-| `BATTLEFIELD_RENDER_TIMEOUT` | `12` | 从入队到 PNG 交付的总等待秒数，最大 60 秒。 |
+| `BATTLEFIELD_RENDER_TIMEOUT` | `20` | 从入队到 PNG 交付的总等待秒数，最大 60 秒。 |
 | `BATTLEFIELD_IMAGE_CACHE_DIR` / `BATTLEFIELD_IMAGE_CACHE_MIB` | `data/battlefield/image-cache` / `128` | 远程素材缓存目录及 MiB 上限。设为 0 时停用远程磁盘缓存。各运行实例应使用独立的可写缓存目录。 |
 | `BATTLEFIELD_DISPLAY_TIMEZONE` | `Asia/Shanghai` | 图片页脚使用 IANA 时区，显示到秒。可选 `UTC`。其他时区须有系统时区数据或 tzdata。 |
 | `BATTLEFIELD_REMOTE_IMAGES` | `false` | 对已核对使用条件的上游素材启用下载。允许域名见下方。 |
-| `BATTLEFIELD_ASSET_WORKERS` / `BATTLEFIELD_ASSET_TIMEOUT` | `4` / `3` | 素材并发上限和每项网络请求的总秒数，范围 1–8 / 大于 0 至 15。 |
+| `BATTLEFIELD_ASSET_WORKERS` / `BATTLEFIELD_ASSET_TIMEOUT` | `4` / `5` | 素材并发上限和单次下载尝试秒数，范围 1–8 / 大于 0 至 15。 |
 | `BATTLEFIELD_NAME_CATALOG_PATH` | 可选 | 运营者核对来源及使用条件后的本地第 1 版译名 JSON。 |
 | `BATTLEFIELD_IMAGE_ASSETS_DIR` | 未设置 | 运营者有权使用的本地图像目录。 |
 | `BATTLEFIELD_IMAGE_FONT_PATH` | Wheel 随附 Noto Sans SC | 可指定本地 TTF/OTF。相对路径基准同数据库路径。 |
@@ -222,17 +222,25 @@ GameTools 综合图片冷查询优先走 `/bf1/all/`，仅缺段时按 PID 请�
 
 ## 缓存、并发与资源限制
 
-- 各来源独立维护 HTTP 连接池、限流和至多 256 项成功缓存，共享 8 个在途查询额度。缓存键由游戏、查询类型与实际 API 参数组成。服务器搜索的关键词、筛选条件和请求数分别隔离。地图轮换和设置只影响展示，复用 GameID 的详情缓存。在线接口只使用平台区分缓存。
-- 玩家战绩、服务器、在线统计默认分别缓存 60、10、30 秒。对应 TTL 设为 `0` 时仍合并并发同一查询。正常空搜索可缓存，失败结果不缓存。查询均由指令触发。
+- 各来源独立维护 HTTP 连接池、限流和至多 256 项成功缓存，共享 8 个在途查询额度。缓存键由游戏、查询类型与实际 API 参数组成。服务器搜索的关键词、筛选条件和请求数分别隔离。纯 GameTools 可复用同一 GameID 详情。双源模式按轮换、设置等视图区分，避免缺段导致错误复用。在线接口只使用平台区分缓存。
+- GameTools 玩家战绩、服务器、在线统计默认分别缓存 60、10、30 秒。bf-manager 缓存默认关闭，开通后还受上游缓存头限制。对应 TTL 设为 `0` 时仍合并并发同一查询。正常空搜索可缓存，失败结果不缓存。查询均由指令触发。
 - 纯 GameTools 模式的网络错误、超时和部分 5xx 状态最多重试一次。双源模式直接按模块回退。429 依据 `Retry-After` 暂停整个插件向 GameTools 发起新请求，缺少有效值时默认暂停 5 秒。
 - 请求流式读取最多 512 KiB 的 JSON，要求 API 或镜像遵循 `Accept-Encoding: identity`。服务器消息上限为 1,800 字符，描述、列表和单项字符串也有独立上限。插件关闭时取消未完成查询并释放网络资源。
 - SQLite 使用原有复合主键、参数化 SQL 和事务，文件操作在线程中执行。沿用 dev1 的 v2 数据库和已核实的 Persona ID，v1 数据库按既有流程备份后迁移。日志使用 `[Battlefield]` 标识，启动时输出已加载的包版本，错误日志仅记录必要的类别。
 - PNG 在线程池渲染，限制为 1200×7000、840 万像素、5 MiB。排队、执行和已经超时但仍在工作的线程始终计入额度。图片忙、生成失败或 OneBot 明确拒绝时直接用已有数据降级为文字。投递结果不明时不重发。
-- 素材独立限流，使用 512 项及配置字节上限的磁盘 LRU，正缓存至多 7 天，失败缓存 60 秒。仅允许静态 PNG/JPEG/WebP，远程每件最多 2 MiB，解码最多 400 万像素，拒绝重定向和非公网解析结果。同 URL 合并，临时文件同目录原子替换。
+- 素材使用独立连接池，默认 4 路下载、最多 64 个不同 URL 在途。磁盘 LRU 最多 512 个文件且默认不超过 128 MiB。仅允许静态 PNG/JPEG/WebP，远程每件最多 2 MiB，解码最多 400 万像素，拒绝重定向和非公网解析结果。同 URL 合并，临时文件同目录原子替换。
+
+### 图片刷新与排障
+
+- 本地自定义图优先且不受远程有效期限制。沿用 dev3 的 URL 哈希文件名和写入时间。头像有效 7 天，超期后下载失败使用占位头像。装备、地图等静态图有效 90 天，刷新失败可用能解码且写入不足 120 天的旧图。达到 120 天的旧文件在读取或整理时清除，超容量可提前淘汰。新图校验成功后才替换目标。
+- 单图超时、连接中断和 HTTP 500、502、503、504 在预算内退避 0.2 秒后最多重试一次。429 和带 Retry-After 的 503 按主机暂停，不立即重试，无法解析时默认 5 秒。暂时性失败冷却 30 秒，权限、404、非法图片等冷却 600 秒。超出整图预算时停止等待，保留已经拿到的图片和统计。
+- 默认 20 秒从渲染入队开始计算，不含战绩 API 和 OneBot 投递。远程图片最迟在总预算的 80% 处停止等待，给 Pillow 留出余量。队列满或整图超时会直接降级文字。十项专项不会增加战绩 API 次数，冷缓存会下载更多图片。
+- 缺图先检查远程开关、授权、本地目录、缓存写权限和宿主已有超时配置。在启动完成后单独开启插件 DEBUG，查看 `image_download` 的 host、attempt、result、ms 和 `image_stale_fallback`。出现 `queue_full`、`budget_exhausted` 或 `timeout` 时检查带宽、排队和实际生效的超时。不要清空仍可用的旧缓存。
+- 数据不全时检查 `provider_failed`、`provider_selected`、`dashboard`、`query_cache` 和 `query_complete`。hit 为直接命中，projection 为聚合复用，joined 为等待相同在途请求。仅使用插件诊断信息，禁止上传完整启动日志、授权头和实际配置。
 
 ## 部署与回退
 
-`0.5.0.dev3` 沿用 SQLite v2 绑定库和宿主配置。可选的 bf-manager 绑定证据扩展会在更新旧库前创建备份。Ubuntu 24.04 原地升级、验证与回退见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
+`0.5.0rc1` 沿用 SQLite v2 绑定库和宿主配置。可选的 bf-manager 绑定证据扩展会在更新旧库前创建备份。Ubuntu 24.04 原地升级、验证与回退见 [部署说明](DEPLOYMENT.md)。功能变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 本地检查与打包
 

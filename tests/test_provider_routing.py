@@ -1144,3 +1144,60 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.career_available)
         self.assertTrue(result.weapons.data.entries)
         self.assertTrue(result.vehicles.data.entries)
+
+    async def test_last_waiter_stops_http_and_new_request_recovers(self):
+        entered, stopped = asyncio.Event(), asyncio.Event()
+
+        async def respond(req):
+            if entered.is_set():
+                return self.bf_reply(req)
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        service = self.service(bf=respond)
+        pid = CASES[0][2]
+        query = asyncio.create_task(service.get_stats(pid))
+        await asyncio.wait_for(entered.wait(), 2)
+        query.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await query
+        await asyncio.wait_for(stopped.wait(), 2)
+        self.assertEqual((await service.get_stats(pid)).persona_id, pid)
+        self.assertFalse(service._fetch_waiters)
+        self.assertEqual(len(self.requests), 2)
+
+    async def test_twenty_users_share_dashboard_then_specialties(self):
+        service = self.service()
+        name, _, pid = CASES[1]
+        answers = await asyncio.gather(
+            *(service.aggregate_for(("OneBot V11", str(i)), name) for i in range(20))
+        )
+        self.assertTrue(all(row.stats.persona_id == pid for row in answers))
+        for kind in ("weapons", "vehicles"):
+            await service.query_for(None, kind, name, reuse_aggregate=True)
+        self.assertEqual(len(self.requests), 5)
+        self.assertTrue(all(source == "BFM" for source, _ in self.paths()))
+
+    async def test_dashboard_identity_conflict_releases_sibling_requests(self):
+        pid = CASES[0][2]
+        started = asyncio.Event()
+
+        async def respond(req):
+            if req.url.path.endswith("/weapons"):
+                await started.wait()
+                return httpx.Response(200, json={"persona_id": pid + 1, "weapons": []})
+            if req.url.path.endswith("/vehicles"):
+                started.set()
+                await asyncio.Event().wait()
+            return self.bf_reply(req)
+
+        service = self.service(bf=respond)
+        with self.assertRaises(GameToolsError) as caught:
+            await asyncio.wait_for(service.aggregate_for(None, pid), 2)
+        self.assertEqual(caught.exception.reason, Failure.IDENTITY_MISMATCH)
+        await asyncio.sleep(0)
+        self.assertFalse(service._in_flight or service._routing or service._fetch_waiters)
+        self.assertTrue(all(source == "BFM" for source, _ in self.paths()))

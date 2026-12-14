@@ -92,6 +92,8 @@ _image_config = config.model_copy(
 @driver.on_startup
 async def startup() -> None:
     global bindings, bf1_service, image_service
+    if bf1_service is not None or image_service is not None or bindings is not None:
+        await shutdown()
     try:
         installed_version = version("nonebot-plugin-battlefield")
     except PackageNotFoundError:

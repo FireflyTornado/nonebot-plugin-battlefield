@@ -342,6 +342,15 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("击杀 888", response)
         self.assertEqual([req.path for req in self.requests], ["/bf1/all/"])
 
+    async def test_repeated_startup_releases_previous_clients(self):
+        self.enable_images()
+        await self.start_plugin()
+        api = plugin.module.bf1_service.client
+        images = plugin.module.image_service
+        await plugin.module.startup()
+        self.assertTrue(api.http.is_closed and images.assets.http.is_closed)
+        self.assertFalse(plugin.module.bf1_service.client.http.is_closed)
+
     async def test_plugin_loads_with_host_driver_and_runs_lifecycle(self) -> None:
         self.assertEqual(plugin.name, "nonebot_plugin_battlefield")
         self.assertEqual(plugin.metadata.supported_adapters, {"~onebot.v11"})

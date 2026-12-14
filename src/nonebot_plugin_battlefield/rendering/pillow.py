@@ -46,8 +46,8 @@ class PillowRenderer:
                     if key not in {"classes-poster", "banner"}:
                         raster.thumbnail((640, 300), Image.Resampling.LANCZOS)
                         if key not in {"avatar"} and not key.startswith("map:"):
-                            alpha = raster.getchannel("A")
-                            boundary = alpha.getbbox()
+                            with raster.getchannel("A") as alpha:
+                                boundary = alpha.getbbox()
                             if boundary is None:
                                 raster.close()
                                 continue
@@ -76,11 +76,11 @@ class _Canvas:
         size = (node.width, node.height)
         source = self.images[node.source]
         if node.fit == "contain":
-            fitted = ImageOps.contain(source, size, Image.Resampling.LANCZOS)
             raster = Image.new("RGBA", size)
-            raster.alpha_composite(
-                fitted, ((size[0] - fitted.width) // 2, (size[1] - fitted.height) // 2)
-            )
+            with ImageOps.contain(source, size, Image.Resampling.LANCZOS) as fitted:
+                raster.alpha_composite(
+                    fitted, ((size[0] - fitted.width) // 2, (size[1] - fitted.height) // 2)
+                )
         else:
             raster = ImageOps.fit(source, size, Image.Resampling.LANCZOS)
         if node.radius:
@@ -107,9 +107,10 @@ class _Canvas:
                 index += 1
             (lo, a), (hi, b) = stops[index : index + 2]
             pixels.append((*base, round(a + (b - a) * (ratio - lo) / (hi - lo))))
-        gradient = Image.new("RGBA", (1, height))
-        gradient.putdata(pixels)
-        return Image.alpha_composite(bg, gradient.resize((width, height)))
+        with bg, Image.new("RGBA", (1, height)) as gradient:
+            gradient.putdata(pixels)
+            with gradient.resize((width, height)) as overlay:
+                return Image.alpha_composite(bg, overlay)
 
     def _text(self, draw: ImageDraw.ImageDraw, node: Text, x: int, y: int) -> None:
         font = self.fonts.get(node.size, node.bold)
@@ -132,8 +133,8 @@ class _Canvas:
             self._text(draw, node, x, y)
             return
         if isinstance(node, Picture):
-            asset = self._fit_picture(node)
-            image.paste(asset, (x, y), asset)
+            with self._fit_picture(node) as asset:
+                image.paste(asset, (x, y), asset)
             return
         height = node.height
         if not height:
@@ -143,7 +144,8 @@ class _Canvas:
                 (x, y, x + node.width - 1, y + height - 1), node.radius, fill=node.color
             )
         if node.texture:
-            image.paste(self._build_hero(node.texture, node.width, height), (x, y))
+            with self._build_hero(node.texture, node.width, height) as hero:
+                image.paste(hero, (x, y))
         top, _, bottom, left = node.padding
         left += x
         cursor = y + top

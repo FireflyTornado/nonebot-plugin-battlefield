@@ -1,13 +1,15 @@
 import asyncio
 import json
+import os
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from threading import Event
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from PIL import Image
@@ -294,6 +296,127 @@ class AssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await assets.resolve((IMAGE_URL,)), {IMAGE_URL: self.content})
         handler.assert_not_called()
         resolver.assert_awaited_once()
+
+    def test_rc_defaults_and_overrides(self):
+        config = Config()
+        self.assertEqual(
+            (config.battlefield_asset_timeout, config.battlefield_render_timeout), (5, 20)
+        )
+        config = Config(battlefield_asset_timeout=3, battlefield_render_timeout=12)
+        self.assertEqual(
+            (config.battlefield_asset_timeout, config.battlefield_render_timeout), (3, 12)
+        )
+
+    async def test_retry_once_and_coalesce(self):
+        for first in (httpx.ConnectError("private"), httpx.ReadTimeout("private"), 503):
+            calls = []
+
+            def respond(req, calls=calls, first=first):
+                calls.append(req)
+                if len(calls) == 1:
+                    if isinstance(first, int):
+                        return httpx.Response(first)
+                    raise first
+                return httpx.Response(200, content=self.content)
+
+            assets = self.manager(respond, battlefield_image_cache_mib=0)
+            answers = await asyncio.gather(*(assets.resolve((IMAGE_URL,)) for _ in range(10)))
+            self.assertTrue(all(a.get(IMAGE_URL) == self.content for a in answers))
+            self.assertEqual(len(calls), 2)
+
+    async def test_permanent_and_transient_cooldowns(self):
+        for status in (401, 403, 404, 500, 502, 504):
+            handler = AsyncMock(side_effect=lambda _, status=status: httpx.Response(status))
+            assets = self.manager(handler)
+            start = time.monotonic()
+            for _ in range(2):
+                self.assertEqual(await assets.resolve((IMAGE_URL,)), {})
+            self.assertEqual(handler.await_count, 2 if status >= 500 else 1)
+            self.assertAlmostEqual(
+                assets._failed[IMAGE_URL] - start, 30 if status >= 500 else 600, delta=2
+            )
+
+    async def test_retry_after_blocks_only_same_host(self):
+        for status in (429, 503):
+
+            def respond(req, status=status):
+                if req.headers["host"] == HOST:
+                    return httpx.Response(status, headers={"Retry-After": "42"})
+                return httpx.Response(200, content=self.content)
+
+            handler = AsyncMock(side_effect=respond)
+            assets = self.manager(
+                handler, battlefield_asset_workers=1, battlefield_image_cache_mib=0
+            )
+            other = "https://eaassets-a.akamaihd.net/x.png"
+            self.assertEqual(
+                await assets.resolve((IMAGE_URL, IMAGE_URL + "2", other)), {other: self.content}
+            )
+            self.assertAlmostEqual(assets._limited[HOST] - time.monotonic(), 42, delta=2)
+            self.assertEqual(handler.await_count, 2)
+
+    def aged(self, assets, key, days):
+        assets.cache.store(key, self.content)
+        path = assets.cache.directory / asset_filename(key)
+        stamp = time.time() - days * 86400
+        os.utime(path, (stamp, stamp))
+        return path
+
+    async def test_legacy_timestamp_classification_and_atomic_refresh(self):
+        new = png((10, 10))
+        handler = AsyncMock(side_effect=lambda _: httpx.Response(200, content=new))
+        assets = self.manager(handler)
+        avatar = "https://eaavatarservice.akamaized.net/x"
+        self.aged(assets, avatar, 8)
+        self.aged(assets, IMAGE_URL, 89)
+        result = await assets.resolve((IMAGE_URL, avatar))
+        self.assertEqual(result, {IMAGE_URL: self.content, avatar: new})
+        path = self.aged(assets, IMAGE_URL, 91)
+        results = await asyncio.gather(*(assets.resolve((IMAGE_URL,)) for _ in range(5)))
+        self.assertTrue(all(r[IMAGE_URL] == new for r in results))
+        self.assertEqual(handler.await_count, 2)
+        self.assertEqual(path.read_bytes(), new)
+
+    async def test_expired_static_fallback_and_cutoff(self):
+        handler = AsyncMock(side_effect=lambda _: httpx.Response(503))
+        assets = self.manager(handler)
+        path = self.aged(assets, IMAGE_URL, 91)
+        stamp = path.stat().st_mtime
+        for _ in range(2):
+            self.assertEqual(await assets.resolve((IMAGE_URL,)), {IMAGE_URL: self.content})
+        self.assertEqual(path.stat().st_mtime, stamp)
+        self.assertEqual(handler.await_count, 2)
+        self.aged(assets, IMAGE_URL, 121)
+        self.assertEqual(await assets.resolve((IMAGE_URL,)), {})
+        self.assertFalse(path.exists())
+        avatar = "https://eaavatarservice.akamaized.net/avatar"
+        self.aged(assets, avatar, 8)
+        self.assertEqual(await assets.resolve((avatar,)), {})
+
+    async def test_budget_partial_success_and_cancel(self):
+        good = IMAGE_URL + "good"
+
+        async def respond(req):
+            if req.url.path.endswith("good"):
+                return httpx.Response(200, content=self.content)
+            await asyncio.Event().wait()
+
+        assets = self.manager(respond, battlefield_render_timeout=0.7, battlefield_asset_workers=2)
+        results = await asyncio.wait_for(assets.resolve((good, IMAGE_URL, IMAGE_URL + "2")), 1.5)
+        self.assertEqual(results, {good: self.content})
+        await assets.aclose()
+        self.assertFalse(assets._pending or assets._waiters)
+
+    def test_refresh_failure_preserves_old_file_and_file_limit(self):
+        cache = DiskCache(self.directory, 100000)
+        with patch("nonebot_plugin_battlefield.rendering.assets.MAX_FILES", 2):
+            for key in ("a", "b", "c"):
+                cache.store(key, self.content)
+            self.assertEqual(len(list(self.directory.iterdir())), 2)
+            with patch.object(Path, "replace", side_effect=OSError), self.assertRaises(OSError):
+                cache.store("c", png((2, 2)))
+            self.assertEqual(cache.read("c"), self.content)
+            self.assertEqual(len(list(self.directory.iterdir())), 2)
 
     def test_disk_capacity_and_atomic_outputs(self):
         cache = DiskCache(self.directory / "bounded", len(self.content) * 2)

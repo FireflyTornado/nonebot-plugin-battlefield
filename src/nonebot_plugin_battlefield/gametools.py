@@ -112,6 +112,7 @@ def _retry_after(value: str | None) -> float:
 
 class GameToolsClient:
     def __init__(self, config: Config, *, transport: httpx.AsyncBaseTransport | None = None):
+        self._warnings: dict[str, float] = {}
         self.request_timeout = config.battlefield_request_timeout
         self.http = httpx.AsyncClient(
             base_url=str(config.battlefield_api_base_url),
@@ -129,6 +130,14 @@ class GameToolsClient:
     @property
     def rate_limited(self) -> bool:
         return monotonic() < self._limited_until
+
+    def _warn(self, message: str, *args) -> None:
+        now = monotonic()
+        if self._warnings.get(message, 0) <= now:
+            self._warnings[message] = now + 30
+            logger.warning(message, *args)
+        else:
+            logger.debug(message, *args)
 
     async def get_json(self, path: str, params: dict[str, str]) -> dict[str, object]:
         return (await self.get_response(path, params)).data
@@ -154,11 +163,11 @@ class GameToolsClient:
                             return JSONResponse(await self._read_json(path, response), expires)
             except (TimeoutError, httpx.TimeoutException):
                 failure = Failure.TIMEOUT
-                logger.warning("[Battlefield] GameTools 请求超时 {}（第 {} 次）", path, attempt)
+                self._warn("[Battlefield] GameTools 请求超时 {}（第 {} 次）", path, attempt)
             except httpx.RequestError as exc:
                 failure = Failure.API_UNAVAILABLE
                 cause = FailureCause.NETWORK
-                logger.warning(
+                self._warn(
                     "[Battlefield] GameTools 网络请求失败 {}（{}，第 {} 次）",
                     path,
                     type(exc).__name__,
@@ -173,7 +182,7 @@ class GameToolsClient:
                     raise GameToolsError(Failure.NOT_FOUND, cause=FailureCause.HTTP)
                 if status in (405, 501):
                     raise GameToolsError(Failure.UNSUPPORTED, cause=FailureCause.HTTP)
-                logger.warning("[Battlefield] GameTools 请求失败 {}（HTTP {}）", path, status)
+                self._warn("[Battlefield] GameTools 请求失败 {}（HTTP {}）", path, status)
                 retry_after = response.headers.get("Retry-After")
                 if status == 429 or (status == 503 and retry_after):
                     self._limited_until = max(
@@ -191,15 +200,14 @@ class GameToolsClient:
                 await asyncio.sleep(0.25)
         raise GameToolsError(failure, cause=cause)
 
-    @staticmethod
-    async def _read_json(path: str, response: httpx.Response) -> dict[str, object]:
+    async def _read_json(self, path: str, response: httpx.Response) -> dict[str, object]:
         if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-            logger.warning("[Battlefield] GameTools 返回未请求的内容编码 {}", path)
+            self._warn("[Battlefield] GameTools 返回未请求的内容编码 {}", path)
             raise GameToolsError(Failure.INVALID_DATA)
         body = bytearray()
         async for chunk in response.aiter_bytes():
             if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
-                logger.warning("[Battlefield] GameTools 响应超过大小限制 {}", path)
+                self._warn("[Battlefield] GameTools 响应超过大小限制 {}", path)
                 raise GameToolsError(Failure.INVALID_DATA)
             body.extend(chunk)
         try:
@@ -207,7 +215,7 @@ class GameToolsClient:
         except (ValueError, RecursionError):
             data = None
         if not isinstance(data, dict):
-            logger.warning("[Battlefield] GameTools 返回无效 JSON 对象 {}", path)
+            self._warn("[Battlefield] GameTools 返回无效 JSON 对象 {}", path)
             raise GameToolsError(Failure.INVALID_DATA)
         if data.get("errors") or data.get("error"):
             raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.API)

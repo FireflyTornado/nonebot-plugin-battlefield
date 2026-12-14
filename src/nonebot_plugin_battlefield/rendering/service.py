@@ -35,6 +35,7 @@ class ImageService:
         self._workers = asyncio.Semaphore(workers)
         self._timeout = config.battlefield_render_timeout
         self._capacity = workers + config.battlefield_render_waiting
+        self._next_warning: dict[str, float] = {}
         self._jobs: set[asyncio.Task[bytes]] = set()
         self._closed = False
 
@@ -42,10 +43,22 @@ class ImageService:
     def pending(self) -> int:
         return len(self._jobs)
 
+    def _warn(self, reason: str) -> None:
+        now = asyncio.get_running_loop().time()
+        if self._next_warning.get(reason, 0) <= now:
+            self._next_warning[reason] = now + 30
+            logger.warning(
+                "[Battlefield] event=render_failed reason={} pending={}", reason, self.pending
+            )
+
     async def image(self, card: Card) -> bytes | None:
-        if self._closed or self.pending >= self._capacity:
+        if self._closed:
             return None
-        task = asyncio.create_task(self._run(card))
+        if self.pending >= self._capacity:
+            self._warn("queue_full")
+            return None
+        start = asyncio.get_running_loop().time()
+        task = asyncio.create_task(self._run(card, start + self._timeout * 0.8))
         self._jobs.add(task)
         task.add_done_callback(self._complete)
         try:
@@ -53,20 +66,31 @@ class ImageService:
                 return await asyncio.shield(task)
         except TimeoutError:
             self._cancel(task)
-            logger.debug("[Battlefield] 图片渲染超时")
+            self._warn("timeout")
         except asyncio.CancelledError:
             self._cancel(task)
             current = asyncio.current_task()
             if not self._closed or (current is not None and current.cancelling()):
                 raise
         except Exception as exc:
-            logger.warning("[Battlefield] 图片渲染失败（{}）", type(exc).__name__)
+            self._warn("renderer")
+            logger.debug("[Battlefield] render_error={}", type(exc).__name__)
+        finally:
+            logger.debug(
+                "[Battlefield] event=render view={} ms={:.1f}",
+                type(card.body).__name__,
+                (asyncio.get_running_loop().time() - start) * 1000,
+            )
         return None
 
-    async def _run(self, card: Card) -> bytes:
+    async def _run(self, card: Card, deadline: float) -> bytes:
         async with self._workers:
             images = await self.assets.resolve(
-                card.media(), missing=card.missing_media(), equipment=card.equipment()
+                card.media(),
+                missing=card.missing_media(),
+                equipment=card.equipment(),
+                deadline=deadline,
+                avatar=card.identity.avatar_url if card.identity else None,
             )
             future = asyncio.wrap_future(self._executor.submit(self.render, card, images))
             try:

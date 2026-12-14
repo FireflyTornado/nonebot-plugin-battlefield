@@ -37,7 +37,11 @@ class BindingDatabase:
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=5)
-        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+        except sqlite3.Error:
+            conn.close()
+            raise
         return conn
 
     async def initialize(self, *, verified_bindings: bool = False) -> None:
