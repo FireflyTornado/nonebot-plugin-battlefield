@@ -20,6 +20,14 @@ from nonebot import logger
 from PIL import Image
 
 from ..config import Config
+from .equipment import (
+    PUBLIC_IMAGES,
+    Equipment,
+    equipment_image,
+    local_filename,
+    local_keys,
+    read_index,
+)
 
 RESOURCES = Path(__file__).with_name("resources")
 STATIC_NAMES = {"banner", "avatar", "classes-poster"}
@@ -52,7 +60,7 @@ def approved_url(key: str) -> httpx.URL | None:
         parts = urlsplit(key)
         if (
             parts.scheme != "https"
-            or parts.hostname not in HOSTS
+            or (parts.hostname not in HOSTS and key not in PUBLIC_IMAGES)
             or parts.port not in (None, 443)
             or parts.username is not None
             or parts.fragment
@@ -254,12 +262,51 @@ class AssetManager:
         level = "WARNING" if reason == "local_path" else "DEBUG"
         logger.log(level, "[Battlefield] 素材 {}（{}）", reason, subject)
 
+    def _equipment_files(self, entries: tuple[Equipment, ...]):
+        directory = self.local / "equipment"
+        try:
+            index = read_index(directory)
+        except FileNotFoundError:
+            index = {}
+        except (OSError, ValueError, RecursionError):
+            return {}, {("local_path", "equipment_index")}, set()
+        local, issues, covered = {}, set(), set()
+        for entry in entries:
+            keys = local_keys(entry)
+            filename = next((index[k] for k in keys if k in index), None)
+            url = equipment_image(entry)
+            filename = filename or local_filename(entry)
+            if not filename:
+                continue
+            try:
+                local[keys[0]] = _read_file(directory / filename, MAX_LOCAL)
+                covered.add(url)
+            except FileNotFoundError:
+                continue
+            except AssetError as exc:
+                issues.add((str(exc), "equipment"))
+            except OSError:
+                issues.add(("local_path", "equipment"))
+        uncovered = {
+            equipment_image(entry) for entry in entries if local_keys(entry)[0] not in local
+        }
+        return local, issues, covered - uncovered
+
     async def resolve(
-        self, keys: tuple[str, ...], *, missing: tuple[str, ...] = ()
+        self,
+        keys: tuple[str, ...],
+        *,
+        missing: tuple[str, ...] = (),
+        equipment: tuple[Equipment, ...] = (),
     ) -> dict[str, bytes]:
         if self._closed:
             return {}
         found, issues = await _disk(self._local_images, keys)
+        if self.local and equipment:
+            overrides, errors, covered = await _disk(self._equipment_files, equipment)
+            found.update(overrides)
+            issues.update(errors)
+            keys = tuple(key for key in keys if key not in covered)
         for reason, subject in issues:
             self._note(reason, subject)
         for subject in missing:

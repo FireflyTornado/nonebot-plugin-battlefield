@@ -65,13 +65,15 @@ def text_labels(tree):
 class CardTests(unittest.TestCase):
     def test_layout_options_and_text_compatibility(self):
         for command, expected in (
-            ("武器 AuditPlayer", 5),
-            ("vehicles #42", 5),
+            ("武器 AuditPlayer", 10),
+            ("vehicles #42", 10),
             ("weapons #42 --limit 10", 10),
             ("vehicles --limit 1", 1),
+            ("载具 --text", 10),
+            ("weapons --limit 5", 5),
         ):
             self.assertEqual(parse_command(command).limit, expected)
-        self.assertEqual(parse_command("weapons --text").limit, 5)
+        self.assertEqual(parse_command("weapons --text").limit, 10)
         self.assertEqual(parse_command("weapons --limit 10 --text").limit, 10)
         self.assertEqual(
             parse_command('weapons AuditPlayer --text --name "SMLE MKIII"').equipment_name,
@@ -103,7 +105,7 @@ class CardTests(unittest.TestCase):
         self.assertIn("数据暂不可用", labels)
         self.assertEqual(
             tuple(text_labels(tree.children[1].children[-1])),
-            ("数据来源 GameTools · 请求时间 2026-12-06 00:00:00+00:00",),
+            ("数据来源 GameTools · 请求时间 2026-12-06 08:00:00",),
         )
         image = PillowRenderer()(card, {"banner": b"invalid", "avatar": png()})
         with Image.open(BytesIO(image)) as result:
@@ -119,7 +121,7 @@ class CardTests(unittest.TestCase):
         self.assertIsNone(player_card(duplicate, name=rows[0].name))
         self.assertIsNone(player_card(weapons, name="no equipment"))
         self.assertTrue(player_card(weapons, name=rows[0].name).body.detail)
-        self.assertEqual(len(player_card(weapons).body.entries), 5)
+        self.assertEqual(len(player_card(weapons).body.entries), 10)
         card = player_card(replace(weapons, entries=(unusual, *rows[1:])), limit=10)
         self.assertEqual(card.body.entries[0], unusual)
         self.assertEqual(len(card.body.entries), 10)
@@ -348,3 +350,123 @@ class RenderServiceTests(unittest.IsolatedAsyncioTestCase):
         await closing
         self.assertEqual(service.pending, 0)
         self.assertTrue(service.assets.http.is_closed)
+
+
+class EquipmentMediaTests(unittest.IsolatedAsyncioTestCase):
+    def test_multiple_hits_per_shot(self):
+        from nonebot_plugin_battlefield.bf1_details import parse_details
+
+        rows = [
+            dict(weaponName="A", kills=3, shotsHit=6, shotsFired=4, accuracy=value)
+            for value in (None, 150, 300)
+        ]
+        records = parse_details("weapons", {"weapons": rows}).entries
+        self.assertEqual([r.accuracy_percent for r in records], [150, 150, None])
+        self.assertEqual(records[0].hits_per_kill, 2)
+
+    def test_display_time_and_index(self):
+        from nonebot_plugin_battlefield.rendering.equipment import INDEX, equipment_image
+
+        fonts = Fonts(RESOURCES / "NotoSansSC.ttf")
+        self.assertEqual(Cards(fonts, {}, "UTC").timestamp(TIME), "2026-12-06 00:00:00")
+        self.assertEqual(Cards(fonts, {}).timestamp(TIME), "2026-12-06 08:00:00")
+        with self.assertRaises(ValueError):
+            Config(battlefield_display_timezone="../bad")
+        weapon = replace(aggregate().weapons.data.entries[0], image_url=None, source_id=None)
+        url = equipment_image(replace(weapon, source_id=INDEX[0]["id"]))
+        self.assertTrue(approved_url(url))
+        self.assertIsNone(approved_url(url + "?bogus"))
+        self.assertIsNone(approved_url(url.replace("weapons", "players")))
+        for name in ("伯頓 LMR（壕溝）", "伯顿 LMR（瞄准镜）", "Burton LMR Optical"):
+            self.assertEqual(equipment_image(replace(weapon, name=name)), url)
+        self.assertIsNone(equipment_image(replace(weapon, name="Burton LMR Opt")))
+        self.assertIsNone(
+            equipment_image(replace(weapon, name="Burton LMR Optical", source_id="another"))
+        )
+
+    async def test_local_index_precedence_and_remote_failure(self):
+        from nonebot_plugin_battlefield.rendering.equipment import (
+            equipment_image,
+            local_keys,
+            read_index,
+        )
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        folder = root / "equipment"
+        folder.mkdir()
+        item = replace(
+            aggregate().weapons.data.entries[0],
+            name="Burton LMR Trench",
+            source_id=None,
+            image_url=None,
+        )
+        url = equipment_image(item)
+        key = local_keys(item)[0]
+        index = folder / "index.json"
+        index.write_text(json.dumps({key: "art.png"}))
+        (folder / "art.png").write_bytes(png())
+        requests = []
+
+        def fail(request):
+            requests.append(request)
+            return httpx.Response(404)
+
+        cfg = Config(
+            battlefield_image_assets_dir=root,
+            battlefield_remote_images=True,
+            battlefield_image_cache_dir=root / "cache",
+        )
+        assets = AssetManager(
+            cfg,
+            transport=httpx.MockTransport(fail),
+            resolver=AsyncMock(return_value=PUBLIC_TEST_IP),
+        )
+        self.addAsyncCleanup(assets.aclose)
+        self.assertIn(key, await assets.resolve((url,), equipment=(item,)))
+        self.assertFalse(requests)
+        index.write_text(json.dumps({key: "../art.png"}))
+        with self.assertRaises(ValueError):
+            read_index(folder)
+        for _ in range(2):
+            self.assertEqual(await assets.resolve((url,), equipment=(item,)), {})
+        self.assertEqual(len(requests), 1)
+        self.assertNotIn("authorization", requests[0].headers)
+        self.assertNotIn("x-api-key", requests[0].headers)
+
+    async def test_known_local_only_images_without_index(self):
+        from nonebot_plugin_battlefield.rendering.equipment import (
+            equipment_image,
+            local_filename,
+            local_keys,
+        )
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        folder = root / "equipment"
+        folder.mkdir()
+        weapon = replace(aggregate().weapons.data.entries[0], image_url=None, source_id=None)
+        vehicle = replace(aggregate().vehicles.data.entries[0], image_url=None, source_id=None)
+        assets = AssetManager(Config(battlefield_image_assets_dir=root))
+        self.addAsyncCleanup(assets.aclose)
+        for base, name, code, filename in (
+            (weapon, "Gas Mask", "wSPMask", "gas-mask.png"),
+            (
+                weapon,
+                "Howell 自動步槍（狙擊手）",
+                "8DFC892E-00AE-47EC-A1D3-B866D40EE587",
+                "howell-sniper.png",
+            ),
+            (vehicle, "SK45 岸防砲", "swCC", "sk45.png"),
+        ):
+            row = replace(base, name=name)
+            self.assertIsNone(equipment_image(row))
+            self.assertEqual(local_filename(row), filename)
+            self.assertEqual(local_filename(replace(base, source_id=code)), filename)
+            self.assertEqual(await assets.resolve((), equipment=(row,)), {})
+            (folder / filename).write_bytes(png())
+            self.assertIn(local_keys(row)[0], await assets.resolve((), equipment=(row,)))
+        self.assertIsNone(local_filename(replace(weapon, name="SK45 岸防炮")))
+        self.assertIsNone(local_filename(replace(weapon, name="Howell Automatic Factory")))

@@ -36,6 +36,7 @@ from .bf1_values import (
 from .bf_manager import BFManagerClient
 from .bindings import validate_eaid
 from .gametools import Failure, FailureCause, GameToolsError
+from .rendering.equipment import equipment_url
 
 BF_MANAGER_SOURCE = "bf-manager"
 SUPPORTED_VIEWS = frozenset({"stats", "weapons", "vehicles"})
@@ -183,7 +184,7 @@ def _equipment(
         BF_MANAGER_SOURCE,
         kind,
         (row for row in rows if isinstance(row, dict)),
-        {"name": label, "image": asset_url, "kills": stat_count, "time_seconds": metric},
+        {"name": label, "image": equipment_url, "kills": stat_count, "time_seconds": metric},
     )
     items: list[WeaponStats | VehicleStats] = []
     for row in rows:
@@ -196,24 +197,34 @@ def _equipment(
         seconds = metric(row.get("time_seconds"))
         kills = stat_count(row.get("kills"))
         # Exact display variants are usable only within this source's current equipment view.
-        source_id = f"{category or ''}\x1f{name}"
+        source_id = label(row.get("guid"), 100) or f"{category or ''}\x1f{name}"
         whole_seconds = int(seconds) if seconds is not None else None
         kpm = metric(kills * 60 / seconds) if kills is not None and seconds else None
-        image = asset_url(row.get("image"))
+        image = (
+            equipment_url(row.get("image")) if kind == "weapons" else asset_url(row.get("image"))
+        )
         if kind == "weapons":
             headshots = stat_count(row.get("headshots"))
+            hits = stat_count(row.get("hits"))
+            shots = stat_count(row.get("shots"))
+            accuracy = metric(row.get("accuracy"))
+            if row.get("accuracy") is None:
+                accuracy = quotient(hits, shots, 100)
             items.append(
                 WeaponStats(
                     name,
                     category,
                     kills,
                     whole_seconds,
-                    metric(row.get("accuracy")),
+                    accuracy if shots != 0 else None,
                     headshots,
                     percent_ratio(headshots, kills),
                     kpm,
                     image_url=image,
                     source_id=source_id,
+                    shots_hit=hits,
+                    shots_fired=shots,
+                    hits_per_kill=quotient(hits, kills),
                     reported_seconds=seconds,
                 )
             )
@@ -241,6 +252,8 @@ def _equipment(
             item.reported_seconds,
             item.headshot_kills if isinstance(item, WeaponStats) else item.destroyed,
             item.accuracy_percent if isinstance(item, WeaponStats) else None,
+            item.shots_hit if isinstance(item, WeaponStats) else None,
+            item.shots_fired if isinstance(item, WeaponStats) else None,
         )
     ):
         raise GameToolsError(Failure.INVALID_DATA, cause=FailureCause.MISSING)

@@ -1,5 +1,7 @@
+from datetime import UTC, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, SecretStr, field_validator
 
@@ -19,6 +21,18 @@ def trusted_bf_manager_url(url: AnyHttpUrl) -> AnyHttpUrl:
     ):
         raise ValueError("bf-manager 地址须使用受信任的 HTTPS API")
     return url
+
+
+def display_zone(name: str) -> tzinfo:
+    if name == "UTC":
+        return UTC
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError as exc:
+        # Windows may have no IANA database. Current Shanghai time is UTC+8.
+        if name == "Asia/Shanghai":
+            return timezone(timedelta(hours=8))
+        raise ValueError("未知显示时区，请检查 IANA 名称和系统 tzdata") from exc
 
 
 class Config(BaseModel):
@@ -47,6 +61,8 @@ class Config(BaseModel):
     battlefield_bf_manager_requests_per_day: int = Field(default=2000, ge=1)
     battlefield_db_path: Path = Path("data/battlefield/bindings.sqlite3")
     battlefield_output_mode: Literal["image", "text"] = "image"
+    battlefield_display_timezone: str = "Asia/Shanghai"
+
     battlefield_render_workers: int = Field(default=2, ge=1, le=4)
     battlefield_render_waiting: int = Field(default=8, ge=0, le=32)
     battlefield_render_timeout: float = Field(default=12, gt=0, le=60)
@@ -58,6 +74,12 @@ class Config(BaseModel):
     battlefield_remote_images: bool = False
     battlefield_asset_workers: int = Field(default=4, ge=1, le=8)
     battlefield_asset_timeout: float = Field(default=3, gt=0, le=15)
+
+    @field_validator("battlefield_display_timezone")
+    @classmethod
+    def validate_timezone(cls, value: str) -> str:
+        display_zone(value)
+        return value
 
     @field_validator("battlefield_api_base_url")
     @classmethod

@@ -30,6 +30,7 @@ class BF1Aggregate:
     vehicles: DetailSection
     classes: DetailSection
     modes: DetailSection
+    career_available: bool = True
 
     def section(self, kind: DetailKind) -> DetailSection:
         return getattr(self, kind)

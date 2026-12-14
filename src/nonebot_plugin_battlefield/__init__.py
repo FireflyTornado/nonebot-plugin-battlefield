@@ -288,6 +288,13 @@ async def handle_bf1(bot: Bot, event: MessageEvent, message: Message = COMMAND_A
         card = player_card(result, limit=query.limit, name=equipment_name)
         await _try_image(images, card)
     if isinstance(result, BF1Aggregate):
+        if not result.career_available:
+            detail = result.weapons.data or result.vehicles.data
+            await bf1_command.finish(
+                MessageSegment.text(
+                    "生涯数据暂不可用\n" + format_details(detail, service.platform, limit=3)
+                )
+            )
         result = result.stats
     if isinstance(result, BF1Stats):
         reply = format_stats(result, service.platform)

@@ -7,6 +7,7 @@ from datetime import datetime
 from PIL import Image, ImageDraw, ImageOps
 
 from ..bf1_details import ClassStats, WeaponStats
+from ..config import display_zone
 from ..formatting import source_label
 from ..names import display_name
 from ..server_formatting import (
@@ -15,6 +16,7 @@ from ..server_formatting import (
     REGION_NAMES,
     SETTING_NAMES,
 )
+from .equipment import local_keys
 from .layout import COMMUNITY, COMMUNITY_LIST, THEME, Box, Fonts, Node, Picture, Text, column_widths
 from .models import (
     INFANTRY,
@@ -48,11 +50,17 @@ def runtime(seconds):
 
 
 class Cards:
-    def __init__(self, fonts: Fonts, images: dict[str, Image.Image]) -> None:
+    def __init__(
+        self, fonts: Fonts, images: dict[str, Image.Image], timezone: str = "Asia/Shanghai"
+    ) -> None:
+        self.zone = display_zone(timezone)
         self.fonts = fonts
         self.images = images
         self.theme = THEME
         self.inner = THEME.width - 2 * THEME.gutter
+
+    def timestamp(self, stamp: datetime) -> str:
+        return stamp.astimezone(self.zone).strftime("%Y-%m-%d %H:%M:%S")
 
     def fitted(self, text, width, size, *, bold=True, color=None, align="left"):
         size_limit = self.fonts.get(size, bold).getlength(text)
@@ -106,7 +114,7 @@ class Cards:
     ) -> Box:
         label = source_label(source, used_backup)
         if stamp is not None:
-            label += f"  ·  请求时间 {stamp.isoformat(sep=' ', timespec='seconds')}"
+            label += f"  ·  请求时间 {self.timestamp(stamp)}"
         footer = Box(
             self.inner,
             (self.line(self.inner), self.text(label, self.inner, 20, color=self.theme.gold)),
@@ -357,7 +365,8 @@ class Cards:
 
     def equipment_row(self, entry, kind):
         w, art_width = self.inner, 175
-        key = equipment_image(entry)
+        local = local_keys(entry)[0]
+        key = local if local in self.images else equipment_image(entry)
         if key in self.images:
             picture = Picture(art_width - 16, 64, key, fit="contain")
             art = Box(art_width, (picture,), padding=(4, 8, 4, 8))
@@ -404,7 +413,9 @@ class Cards:
         if isinstance(body, Career):
             title = "综合战绩"
             groups = (
-                self.community_career(body.stats),
+                self.community_career(body.stats)
+                if body.career_available
+                else self.notice("生涯数据暂不可用", w),
                 self.community_text("武器信息", w, 24, bold=True, align="center"),
                 self.equipment_rows(body.weapons),
                 self.community_text("载具信息", w, 24, bold=True, align="center"),
@@ -418,7 +429,7 @@ class Cards:
             groups = (self.equipment_rows(body),)
         footer = source_label(identity.source, identity.used_backup)
         if identity.queried_at is not None:
-            stamp = identity.queried_at.isoformat(sep=" ", timespec="seconds")
+            stamp = self.timestamp(identity.queried_at)
             footer += f"  ·  请求时间 {stamp}"
         content = Box(
             self.theme.width,

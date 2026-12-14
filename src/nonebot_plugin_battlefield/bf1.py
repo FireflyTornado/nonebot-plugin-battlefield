@@ -11,7 +11,7 @@ from typing import Any, Generic, TypeVar, cast
 
 from nonebot import logger
 
-from .bf1_aggregate import BF1Aggregate, SectionState
+from .bf1_aggregate import BF1Aggregate, DetailSection, SectionState
 from .bf1_bf_manager import (
     BF_MANAGER_SOURCE,
     SUPPORTED_VIEWS,
@@ -177,6 +177,13 @@ def _check_result_account(result: Result, expected: int | None) -> Result:
     return result
 
 
+def _ranking(detail: DetailStats | None) -> DetailSection:
+    if detail is None:
+        return DetailSection(SectionState.MISSING)
+    state = SectionState.AVAILABLE if detail.entries else SectionState.EMPTY
+    return DetailSection(SectionState.PARTIAL if detail.skipped_rows else state, detail)
+
+
 class BF1Service:
     def __init__(
         self,
@@ -206,6 +213,8 @@ class BF1Service:
         self._order = (config.battlefield_primary_provider, GAMETOOLS_SOURCE)
         if config.battlefield_primary_provider == GAMETOOLS_SOURCE:
             self._order = (GAMETOOLS_SOURCE, BF_MANAGER_SOURCE)
+        if not self._dual_source:
+            self._order = (self._player_provider.source,)
         if self._dual_source and config.battlefield_default_platform == "pc":
             logger.info("[Battlefield] PC 战绩主源 {}，备用 {}", *self._order)
         else:
@@ -361,6 +370,16 @@ class BF1Service:
         if self._dual_source:
             return await self.aggregate_for(user, player)
         all_key, binding, expected_user_id = await self._player_lookup("all", user, player)
+        if (
+            all_key.scope.source == GAMETOOLS_SOURCE
+            and isinstance(all_key.player, int)
+            and any(self._cached(replace(all_key, kind=k)) for k in ("weapons", "vehicles"))
+        ):
+            # Reuse the same partial-failure and concurrency policy on a warm GT-only query.
+            result = await self._routed("all", None, all_key.player)
+            _check_result_account(result, expected_user_id)
+            await self._remember_binding(binding, result.stats.persona_id, all_key.scope)
+            return result
         try:
             result = cast(
                 BF1Aggregate, await self._query(all_key, expected_user_id=expected_user_id)
@@ -383,7 +402,29 @@ class BF1Service:
             await self._remember_binding(binding, stats.persona_id, all_key.scope)
             return stats
         await self._remember_binding(binding, result.stats.persona_id, all_key.scope)
-        return result
+        return await self._fill_rankings(result)
+
+    async def _fill_rankings(self, base: BF1Aggregate) -> BF1Aggregate:
+        """GameTools-only mode. Never refetch complete or explicitly empty sections."""
+        pid = base.stats.persona_id
+        if pid is None:
+            return base
+
+        async def section(kind):
+            current = base.section(kind)
+            if current.data is not None:
+                return current
+            try:
+                result = await self.query_for(None, kind, pid, reuse_aggregate=True)
+                _check_account(result.user_id, base.stats.user_id)
+            except GameToolsError as exc:
+                if exc.reason not in RECOVERABLE and exc.reason != Failure.BUSY:
+                    raise
+                return current
+            return _ranking(result)
+
+        weapons, vehicles = await asyncio.gather(section("weapons"), section("vehicles"))
+        return replace(base, weapons=weapons, vehicles=vehicles)
 
     def _supports(self, scope: PlayerScope, kind: PlayerQueryKind) -> bool:
         if scope.source == BF_MANAGER_SOURCE:
@@ -432,7 +473,8 @@ class BF1Service:
             by_category,
             expected_pid,
         )
-        routed = cast(RoutedResult, await self._join_route(key, partial(self._route, key)))
+        run = self._dashboard if kind == "all" else self._route
+        routed = cast(RoutedResult, await self._join_route(key, partial(run, key)))
         result = routed.result
         model = result.stats if isinstance(result, BF1Aggregate) else result
         if model.source == "GameTools":
@@ -512,7 +554,7 @@ class BF1Service:
                     source,
                     exc.reason.value,
                     exc.cause.value if exc.cause else exc.reason.value,
-                    retry and index == 0,
+                    retry and index + 1 < len(self._order),
                 )
                 if not retry:
                     raise
@@ -528,12 +570,154 @@ class BF1Service:
             return result, index > 0
         raise failure or GameToolsError(Failure.UNSUPPORTED)
 
-    async def _route(self, route: RoutedLookup) -> RoutedResult:
+    async def _dashboard(self, route: RoutedLookup) -> RoutedResult:
+        """Resolve once, then share PID-scoped requests with standalone commands."""
+        scope = PlayerScope("bf1", route.platform, self._order[0])
+        key, expected = self._scoped_lookup(scope, "all", route.player, route.language)
+        pid = key.player
+        proof = None
+        base = None
+        career_failure = None
+        if scope.source == BF_MANAGER_SOURCE and self._supports(scope, "all"):
+            if isinstance(pid, str):
+                try:
+                    proof = await self._resolve_bf_manager(scope, pid)
+                except GameToolsError as exc:
+                    if exc.reason not in RECOVERABLE:
+                        raise
+                    # Only the fallback name index can provide a verified PID now.
+                    logger.debug(
+                        "[Battlefield] event=provider_failed view=identity source=bf-manager reason={} fallback=True",
+                        exc.reason.value,
+                    )
+                    gt = PlayerScope("bf1", route.platform, GAMETOOLS_SOURCE)
+                    lookup, account = self._scoped_lookup(gt, "all", pid, route.language)
+                    try:
+                        data = cast(
+                            BF1Aggregate, await self._query(lookup, expected_user_id=account)
+                        )
+                    except GameToolsError as fallback:
+                        if fallback.reason in (
+                            Failure.NOT_FOUND,
+                            Failure.NAME_UNVERIFIED,
+                        ) and exc.reason not in (Failure.NOT_FOUND, Failure.NAME_UNVERIFIED):
+                            raise exc from fallback
+                        raise
+                    base = replace(data, stats=replace(data.stats, used_backup=True))
+                    pid = data.stats.persona_id
+                else:
+                    pid = proof.identity.persona_id
+            elif isinstance(route.player, str):
+                known = self._cached_name(scope, route.player)
+                proof = known.proof if known else None
+        elif isinstance(pid, str) or not any(
+            self._cached(replace(key, kind=k)) or replace(key, kind=k) in self._in_flight
+            for k in ("stats", "weapons", "vehicles")
+        ):
+            # Cold GameTools /all can satisfy every module in a single response.
+            try:
+                fetched = await self._route(route)
+            except GameToolsError as exc:
+                if isinstance(pid, str) or exc.reason not in RECOVERABLE:
+                    raise
+                # Both career sources failed. Keep independently usable rankings.
+                career_failure = exc
+            else:
+                base = cast(BF1Aggregate, fetched.result)
+                proof = fetched.proof
+                pid = base.stats.persona_id
+        if not isinstance(pid, int) or route.expected_pid not in (None, pid):
+            raise GameToolsError(Failure.IDENTITY_MISMATCH)
+
+        async def module(kind: QueryKind):
+            if kind == "stats" and career_failure:
+                return career_failure
+            if base is not None and kind == "stats":
+                return base.stats
+            existing = base.section(kind).data if base else None
+            if existing is not None and not base.stats.used_backup:
+                return existing
+            request = replace(route, kind=kind, player=pid, expected_pid=None, reuse_aggregate=True)
+            try:
+                if existing is not None:
+                    # Even a no-store backup /all is reusable within this request.
+                    result = (await self._route(request, backup=existing)).result
+                else:
+                    result = (await self._join_route(request, partial(self._route, request))).result
+                _check_result_account(result, expected)
+                return result
+            except GameToolsError as exc:
+                if exc.reason not in RECOVERABLE and exc.reason != Failure.BUSY:
+                    raise
+                return exc
+
+        career, weapons, vehicles = await asyncio.gather(
+            module("stats"), module("weapons"), module("vehicles")
+        )
+        details = [item for item in (weapons, vehicles) if isinstance(item, DetailStats)]
+        if isinstance(career, GameToolsError):
+            if not details:
+                raise career
+            row = details[0]
+            stats = BF1Stats(
+                player_name=row.player_name,
+                rank=None,
+                seconds_played=None,
+                kills=None,
+                deaths=None,
+                kd=None,
+                kpm=None,
+                spm=None,
+                win_percent=None,
+                persona_id=pid,
+                platform=route.platform,
+                avatar_url=row.avatar_url,
+                queried_at=row.queried_at,
+                source=row.source,
+                used_backup=row.used_backup,
+            )
+        else:
+            stats = career
+        accounts = {item.user_id for item in (stats, *details) if item.user_id is not None}
+        if len(accounts) > 1:
+            raise GameToolsError(Failure.IDENTITY_MISMATCH)
+        if proof:
+            stats = replace(
+                stats,
+                player_name=proof.name or stats.player_name,
+                avatar_url=stats.avatar_url
+                or (proof.avatar_url if stats.source == BF_MANAGER_SOURCE else None),
+            )
+        logger.debug(
+            "[Battlefield] event=dashboard pid={} career={} weapons={} vehicles={}",
+            pid,
+            stats.source if not isinstance(career, GameToolsError) else "missing",
+            getattr(weapons, "source", "missing"),
+            getattr(vehicles, "source", "missing"),
+        )
+        missing = DetailSection(SectionState.MISSING)
+        return RoutedResult(
+            BF1Aggregate(
+                stats,
+                _ranking(weapons if isinstance(weapons, DetailStats) else None),
+                _ranking(vehicles if isinstance(vehicles, DetailStats) else None),
+                base.classes if base else missing,
+                base.modes if base else missing,
+                career_available=not isinstance(career, GameToolsError),
+            ),
+            proof,
+        )
+
+    async def _route(
+        self, route: RoutedLookup, *, backup: DetailStats | None = None
+    ) -> RoutedResult:
         selector = route.player
         verified_profile: BFManagerProfile | None = None
 
         async def attempt(scope: PlayerScope) -> RoutedResult:
             nonlocal selector, verified_profile
+            if backup is not None and scope.source != self._order[0]:
+                return RoutedResult(backup)
             if not self._supports(scope, route.kind):
                 raise GameToolsError(Failure.UNSUPPORTED)
             is_gametools = scope.source == GAMETOOLS_SOURCE
@@ -902,6 +1086,15 @@ class BF1Service:
     ) -> Result:
         if self._closed:
             raise GameToolsError(Failure.API_UNAVAILABLE)
+        if (
+            self._dual_source
+            and isinstance(key, PlayerLookup)
+            and key.scope.source == BF_MANAGER_SOURCE
+            and key.kind == "stats"
+        ):
+            # Both views use exactly the same career endpoint.
+            full = await self._query(replace(key, kind="all"), expected_user_id=expected_user_id)
+            return cast(BF1Aggregate, full).stats
         cached = self._cached(key)
         if cached is not None:
             self._cache_for(key).move_to_end(key)

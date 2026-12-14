@@ -288,8 +288,11 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("数据来源 bf-manager", text)
         text = await self.message("/bf1 weapons #123 --text", group_id=1)
         self.assertIn("GameTools（备用）", text)
-        self.assertEqual([req.path for req in self.requests], ["/bf1/weapons/"])
-        self.assertEqual(calls, ["/api/v1/bf1/stats/123"] * 2 + ["/api/v1/bf1/stats/123/weapons"])
+        self.assertCountEqual(
+            [req.path for req in self.requests], ["/bf1/weapons/", "/bf1/vehicles/"]
+        )
+        path = "/api/v1/bf1/stats/123"
+        self.assertCountEqual(calls, [path] * 2 + [path + "/weapons"] * 2 + [path + "/vehicles"])
 
     async def test_enabled_binding_persistence_through_onebot_and_restart(self) -> None:
         settings = {
@@ -455,7 +458,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
     async def test_equipment_views_share_cache_and_render_plain_text(self) -> None:
         await self.start_plugin()
         top = await self.message("/bf1 weapons ExampleEAID")
-        self.assertEqual(len([line for line in top.splitlines() if ". " in line]), 5)
+        self.assertEqual(len([line for line in top.splitlines() if ". " in line]), 10)
         top_ten = await self.message("/bf1 weapons ExampleEAID --limit 10")
         self.assertEqual(len([line for line in top_ten.splitlines() if ". " in line]), 10)
         exact = await self.message('/bf1 武器 ExampleEAID --name "smle mkiii"')

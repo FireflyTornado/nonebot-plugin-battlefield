@@ -23,7 +23,11 @@ class ImageService:
         workers = config.battlefield_render_workers
         self.assets = assets if assets is not None else AssetManager(config)
         self.render = (
-            renderer if renderer is not None else PillowRenderer(config.battlefield_image_font_path)
+            renderer
+            if renderer is not None
+            else PillowRenderer(
+                config.battlefield_image_font_path, config.battlefield_display_timezone
+            )
         )
         self._executor = ThreadPoolExecutor(
             max_workers=workers, thread_name_prefix="battlefield-image"
@@ -61,7 +65,9 @@ class ImageService:
 
     async def _run(self, card: Card) -> bytes:
         async with self._workers:
-            images = await self.assets.resolve(card.media(), missing=card.missing_media())
+            images = await self.assets.resolve(
+                card.media(), missing=card.missing_media(), equipment=card.equipment()
+            )
             future = asyncio.wrap_future(self._executor.submit(self.render, card, images))
             try:
                 return await asyncio.shield(future)

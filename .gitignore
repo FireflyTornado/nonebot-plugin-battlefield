@@ -38,6 +38,7 @@ data/
 # Only the reviewed runtime catalog and assets belong in Git and the distribution.
 /src/nonebot_plugin_battlefield/catalog/*
 !/src/nonebot_plugin_battlefield/catalog/bf1-v1.json
+!/src/nonebot_plugin_battlefield/catalog/equipment-v1.json
 /src/nonebot_plugin_battlefield/rendering/resources/*
 !/src/nonebot_plugin_battlefield/rendering/resources/NotoSansSC.ttf
 !/src/nonebot_plugin_battlefield/rendering/resources/OFL.txt

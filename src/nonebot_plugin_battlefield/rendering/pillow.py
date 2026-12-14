@@ -29,7 +29,8 @@ class _BoundedBuffer(BytesIO):
 
 
 class PillowRenderer:
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, timezone: str = "Asia/Shanghai") -> None:
+        self.timezone = timezone
         self.path = path if path is not None else RESOURCES / "NotoSansSC.ttf"
         self._workers = local()
 
@@ -57,7 +58,7 @@ class PillowRenderer:
                     layers[key] = raster
                 except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                     continue
-            cards = Cards(fonts, layers)
+            cards = Cards(fonts, layers, self.timezone)
             node = cards.compose(card)
             return _Canvas(fonts, layers, cards.theme).render(node)
         finally:

@@ -1,11 +1,11 @@
-# 0.5.0.dev2 Ubuntu 原地升级与回退
+# 0.5.0.dev3 Ubuntu 原地升级与回退
 
 ## 安装和升级
 
-在 Ubuntu 24.04 上使用实际运行 NoneBot 的 Python 3.11 或更新版本。停止 Bot，备份配置及 SQLite 绑定库。若使用 WAL，将与数据库同目录的 WAL 一起备份，或用 SQLite 在线备份创建一致副本。保留正在使用的 dev1 Wheel，沿用原虚拟环境、OneBot V11 连接和工作目录。
+在 Ubuntu 24.04 上使用实际运行 NoneBot 的 Python 3.11 或更新版本。停止 Bot，备份配置及 SQLite 绑定库。若使用 WAL，将与数据库同目录的 WAL 一起备份，或用 SQLite 在线备份创建一致副本。保留正在使用的 dev2 Wheel，沿用原虚拟环境、OneBot V11 连接和工作目录。
 
 ```sh
-python -m pip install --upgrade ./nonebot_plugin_battlefield-0.5.0.dev2-py3-none-any.whl
+python -m pip install --upgrade ./nonebot_plugin_battlefield-0.5.0.dev3-py3-none-any.whl
 python -m pip check
 ```
 
@@ -24,17 +24,20 @@ python -m pip check
 - 主备顺序用 `BATTLEFIELD_PRIMARY_PROVIDER` 设置。bf-manager 缓存默认 0，正值以站方许可为准。按实际配额配置每分钟和每日预算，多个实例共用同一 Key 时须分配额度。
 - 获准分层缓存后可分别设置 `BATTLEFIELD_BF_MANAGER_IDENTITY_CACHE_TTL` 和 `BATTLEFIELD_BF_MANAGER_PROFILE_CACHE_TTL`。获准持久化身份后再开启 `BATTLEFIELD_BF_MANAGER_PERSIST_BINDINGS=true`。启用时，插件为已有数据库生成同目录的 `<库文件名>.v2-*.backup`，检查备份完整性，并在同一事务内建立证据扩展及触发器。原有表和 SQLite `user_version=2` 继续使用。
 
+- `BATTLEFIELD_DISPLAY_TIMEZONE=Asia/Shanghai` 为默认展示时区，原配置可保持不变。换为其他 IANA 时区前确认系统 tzdata 可用。仅图片显示发生变化。
+- 远程素材保持默认关闭。核对授权后可启用，或按 [装备补图说明](README.md#装备图片与本地补图) 放置本地图。bf-manager 冷查综合图每个 PID 比 dev2 多两个专项请求，请核对实例预算。
+
 ## 验证与回退
 
 1. 重启后核对版本号与主备顺序。选一个已绑定且改名的玩家，分别用当前 EAID、旧 EAID 和 `#PersonaID` 查 `stats`、`weapons`、`vehicles`、`classes` 及 `modes`，核对 PID、图文结果及来源标识。
-2. 在 QQ 验证武器与载具的 5/10 项列表、综合图、兵种海报、服务器搜索及地图轮换、设置和在线概览。再检查一次 PS4 或 Xbox One 查询的 GameTools 能力回退。启用 bf-manager 后可用已知玩家验证两种 Burton LMR 变体。
-3. 如需临时停用 bf-manager，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=false` 并重启。回退版本时先停 Bot 并备份当前绑定库，再安装保留的 dev1 Wheel。dev1 可继续使用同一 SQLite v2 文件及其中的绑定证据。
+2. 在 QQ 验证武器与载具默认 10 项和 `--limit 5` 列表、综合图、兵种海报、服务器搜索及地图轮换、设置和在线概览。再检查一次 PS4 或 Xbox One 查询的 GameTools 能力回退。启用 bf-manager 后用 `/bf1 stats HanYue_Mewo` 验证两类前三、来源和页脚时间，再用武器及载具专项对照。核对两种 Burton LMR 分开计数且共用资源。用 `/bf1 stats 0FC9GAL --text` 验证文字输出。
+3. 如需临时停用 bf-manager，设置 `BATTLEFIELD_BF_MANAGER_ENABLED=false` 并重启。回退版本时先停 Bot 并备份当前绑定库，再安装保留的 dev2 Wheel。dev2 可继续使用同一 SQLite v2 文件及其中的绑定证据。
 
 ```sh
-python -m pip install --force-reinstall --no-deps ./nonebot_plugin_battlefield-0.5.0.dev1-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./nonebot_plugin_battlefield-0.5.0.dev2-py3-none-any.whl
 python -m pip check
 ```
 
 回到 0.4.0 时替换 Wheel 文件名，并撤除 bf-manager 专用配置和凭据注入。使用 `--no-deps` 前确认宿主已有回退版本需要的全部依赖。重启后核对版本与已有绑定。
 
-只有需要将数据库恢复到扩展前状态时才使用 `.v2-*.backup`。先在停机状态保留当前库及其配套 WAL／SHM 文件，将备份复制为一个独立的新数据库文件并用 `PRAGMA quick_check` 验证，再把 `BATTLEFIELD_DB_PATH` 指向该文件。该文件以备份时间为界，之后新增或更新的绑定应从当前库保留。dev1 从 v1 直接升级时先创建 `.v1-*.backup`。
+只有需要将数据库恢复到扩展前状态时才使用 `.v2-*.backup`。先在停机状态保留当前库及其配套 WAL／SHM 文件，将备份复制为一个独立的新数据库文件并用 `PRAGMA quick_check` 验证，再把 `BATTLEFIELD_DB_PATH` 指向该文件。该文件以备份时间为界，之后新增或更新的绑定应从当前库保留。从 v1 直接升级时先创建 `.v1-*.backup`。

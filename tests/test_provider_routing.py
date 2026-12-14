@@ -277,29 +277,34 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.paths(), [("BFM", "/api/v1/bf1/players/search"), ("GT", "/bf1/stats/")]
         )
 
-    async def test_capability_bypass_and_incomplete_aggregate_has_no_second_request(self):
+    async def test_incomplete_dashboard_preserves_rankings_and_console_bypass(self):
         pid = CASES[0][2]
         service = self.service(
             bf=lambda _: httpx.Response(200, json={"summary": {"persona_id": pid}}),
             gt=lambda request: (
                 self.gt_reply(request)
-                if request.url.path != "/bf1/all/"
+                if request.url.path != "/bf1/stats/" or request.url.params["platform"] != "pc"
                 else httpx.Response(200, json={"id": pid})
             ),
         )
-        with self.assertRaises(GameToolsError) as error:
-            await service.aggregate_or_stats_for(None, pid)
-        self.assertIs(error.exception.reason, Failure.INVALID_DATA)
+        result = await service.aggregate_or_stats_for(None, pid)
+        self.assertFalse(result.career_available)
+        self.assertTrue(result.weapons.data.entries)
+        self.assertTrue(result.vehicles.data.entries)
         service.platform = "ps4"
         result = await service.get_stats(pid)
         self.assertEqual(
             (result.platform, result.source, result.used_backup), ("ps4", "GameTools", True)
         )
-        self.assertEqual(
+        self.assertCountEqual(
             self.paths(),
             [
                 ("BFM", f"/api/v1/bf1/stats/{pid}"),
-                ("GT", "/bf1/all/"),
+                ("BFM", f"/api/v1/bf1/stats/{pid}/weapons"),
+                ("BFM", f"/api/v1/bf1/stats/{pid}/vehicles"),
+                ("GT", "/bf1/stats/"),
+                ("GT", "/bf1/weapons/"),
+                ("GT", "/bf1/vehicles/"),
                 ("GT", "/bf1/stats/"),
             ],
         )
@@ -846,7 +851,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (summary.stats.source, summary.stats.player_name), ("bf-manager", current)
             )
-            self.assertEqual(summary.weapons.state.value, "missing")
+            self.assertEqual(summary.weapons.state.value, "available")
             self.assertIsNotNone(player_card(summary))
             for kind in ("stats", "weapons", "vehicles", "classes", "modes"):
                 result = await service.query_for(None, kind, current)
@@ -876,6 +881,8 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                 ("BFM", "/api/v1/bf1/players/search"),
                 ("BFM", f"/api/v1/bf1/players/{pid}"),
                 ("BFM", f"/api/v1/bf1/stats/{pid}"),
+                ("GT", "/bf1/weapons/"),
+                ("GT", "/bf1/vehicles/"),
             ],
         )
 
@@ -992,3 +999,148 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"pid={pid} outcome=ok", trace)
         self.assertIn("event=provider_selected view=stats source=gametools fallback=True", trace)
         self.assertNotIn("test-only-secret", trace)
+
+    async def test_dashboard_concurrent_identity_cache_and_top_three(self):
+        gate = asyncio.Event()
+
+        async def respond(req):
+            if "/stats/" in req.url.path:
+                if len(self.requests) == 5:
+                    gate.set()
+                await asyncio.wait_for(gate.wait(), 2)
+            return self.bf_reply(req)
+
+        service = self.service(bf=respond)
+        name, _, pid = CASES[1]
+        first, second = await asyncio.gather(
+            *(service.aggregate_or_stats_for(None, name) for _ in range(2))
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(first.stats.player_name, name)
+        self.assertEqual(
+            [r.kills for r in player_card(first).body.vehicles.entries], [729, 698, 452]
+        )
+        self.assertTrue(all(r.persona_id == pid for r in (first.weapons.data, first.vehicles.data)))
+        for kind in ("stats", "weapons", "vehicles"):
+            await service.query_for(None, kind, pid)
+        await service.aggregate_or_stats_for(None, pid)
+        self.assertEqual(len(self.requests), 5)
+        self.assertTrue(all(source == "BFM" for source, _ in self.paths()))
+
+    async def test_dashboard_reuses_specialty_and_empty(self):
+        self.bfm["vehicles"]["vehicles"] = []
+        service = self.service()
+        pid = CASES[0][2]
+        weapons = await service.query_for(None, "weapons", pid)
+        result = await service.aggregate_or_stats_for(None, pid)
+        self.assertEqual(result.weapons.data, weapons)
+        self.assertEqual(result.vehicles.state.value, "empty")
+        self.assertEqual(len(self.requests), 3)
+
+    async def test_dashboard_module_fallback_recovery_and_missing(self):
+        pid = CASES[1][2]
+        failed = True
+
+        def bf(req):
+            if failed and req.url.path.endswith("/weapons"):
+                return httpx.Response(503)
+            return self.bf_reply(req)
+
+        service = self.service(bf=bf)
+        result = await service.aggregate_or_stats_for(None, pid)
+        self.assertTrue(result.weapons.data.used_backup)
+        self.assertIn("武器 GameTools", player_card(result).identity.source)
+        self.assertIn("载具 bf-manager", player_card(result).identity.source)
+        self.assertEqual(len(self.requests), 4)
+        failed = False
+        self.assertEqual(
+            (await service.aggregate_or_stats_for(None, pid)).weapons.data.source, "bf-manager"
+        )
+        self.assertEqual(len(self.requests), 5)
+        failed = True
+        service = self.service(bf=bf, gt=lambda _: httpx.Response(503))
+        result = await service.aggregate_or_stats_for(None, pid)
+        self.assertTrue(result.career_available)
+        self.assertIsNone(result.weapons.data)
+        self.assertTrue(result.vehicles.data.entries)
+
+    async def test_dashboard_gametools_complete_one_call(self):
+        service = self.service(battlefield_primary_provider="gametools")
+        result = await service.aggregate_or_stats_for(None, CASES[0][2])
+        self.assertTrue(result.weapons.data.entries)
+        self.assertEqual(self.paths(), [("GT", "/bf1/all/")])
+
+    async def test_dashboard_weapon_counts_are_optional(self):
+        self.bfm["weapons"]["weapons"] = [
+            {"name": "A", "kills": 2, "hits": 0},
+            {"name": "B", "kills": 2},
+            {"name": "C", "kills": 0, "hits": 4},
+            {"name": "D", "kills": 2, "hits": 7, "shots": 5},
+        ]
+        report = await self.service().aggregate_or_stats_for(None, CASES[1][2])
+        rows = report.weapons.data.entries
+        self.assertEqual([r.hits_per_kill for r in rows], [0, None, None, 3.5])
+        self.assertEqual(rows[-1].accuracy_percent, 140)
+
+    async def test_dashboard_console_skips_unsupported_primary(self):
+        service = self.service(battlefield_default_platform="ps4", battlefield_cache_ttl=0)
+        result = await service.aggregate_for(None, CASES[1][2])
+        self.assertTrue(result.weapons.data.used_backup)
+        self.assertEqual(self.paths(), [("GT", "/bf1/all/")])
+
+    async def test_relative_artwork_is_normalized_without_merging(self):
+        for row in self.bfm["weapons"]["weapons"][1:3]:
+            row["image"] = "/bf1/weapons/WinchesterBurton-ce3988cc.png"
+        rows = (await self.service().query_for(None, "weapons", CASES[1][2])).entries[1:3]
+        self.assertEqual(rows[0].image_url, rows[1].image_url)
+        self.assertTrue(rows[0].image_url.startswith("https://"))
+        self.assertNotEqual(rows[0].source_id, rows[1].source_id)
+
+    async def test_dashboard_no_store_reuses_backup_sections(self):
+        def bf(request):
+            if request.url.path.endswith("search"):
+                return httpx.Response(200, json={"personas": []})
+            return httpx.Response(503)
+
+        service = self.service(bf=bf, battlefield_cache_ttl=0)
+        result = await service.aggregate_for(None, CASES[1][1])
+        self.assertTrue(result.weapons.data.used_backup)
+        self.assertTrue(result.vehicles.data.used_backup)
+        self.assertEqual([path for source, path in self.paths() if source == "GT"], ["/bf1/all/"])
+
+    async def test_single_source_reuses_warm_equipment(self):
+        paths = []
+
+        def handler(req):
+            paths.append(req.url.path)
+            return self.gt_reply(req)
+
+        cfg = Config()
+        service = BF1Service(
+            GameToolsClient(cfg, transport=httpx.MockTransport(handler)), None, cfg
+        )
+        self.addAsyncCleanup(service.aclose)
+        pid = CASES[0][2]
+        for kind in ("weapons", "vehicles", "stats"):
+            await service.query_for(None, kind, pid)
+        result = await service.aggregate_or_stats_for(None, pid)
+        self.assertTrue(result.vehicles.data.entries)
+        self.assertEqual(len(paths), 3)
+
+    async def test_single_source_warm_ranking_survives_failed_career(self):
+        def handler(req):
+            if req.url.path == "/bf1/stats/":
+                return httpx.Response(404)
+            return self.gt_reply(req)
+
+        cfg = Config()
+        service = BF1Service(
+            GameToolsClient(cfg, transport=httpx.MockTransport(handler)), None, cfg
+        )
+        self.addAsyncCleanup(service.aclose)
+        pid = CASES[0][2]
+        await service.query_for(None, "weapons", pid)
+        result = await service.aggregate_or_stats_for(None, pid)
+        self.assertFalse(result.career_available)
+        self.assertTrue(result.weapons.data.entries)
+        self.assertTrue(result.vehicles.data.entries)

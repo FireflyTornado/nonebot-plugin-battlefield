@@ -1,6 +1,6 @@
 """Select and bound display records before resolving any media."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from math import ceil
 from typing import Literal
@@ -18,7 +18,7 @@ from ..bf1_details import (
 )
 from ..bf1_servers import ServerDetails, ServerQuery, ServerResults, ServerSearch, ServerSummary
 from ..bf1_stats import BF1Stats
-from ..names import matches_name
+from .equipment import equipment_image as equipment_image
 
 EquipmentKind = Literal["weapons", "vehicles"]
 Equipment = WeaponStats | VehicleStats
@@ -73,6 +73,7 @@ class Career:
     stats: BF1Stats
     weapons: EquipmentList | None
     vehicles: EquipmentList | None
+    career_available: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +106,14 @@ class Card:
     identity: Identity | None
     body: Career | EquipmentList | ClassList | ModeList | SearchCard | ServerCard
 
+    def equipment(self) -> tuple[Equipment, ...]:
+        body = self.body
+        if isinstance(body, Career):
+            return tuple(
+                item for group in (body.weapons, body.vehicles) if group for item in group.entries
+            )
+        return body.entries if isinstance(body, EquipmentList) else ()
+
     def media(self) -> tuple[str, ...]:
         keys = ["banner"]
         if self.identity is not None:
@@ -135,7 +144,7 @@ class Card:
         else:
             listings = (body,) if isinstance(body, EquipmentList) else ()
         for listing in listings:
-            if listing is not None and any(not entry.image_url for entry in listing.entries):
+            if listing is not None and any(not equipment_image(entry) for entry in listing.entries):
                 missing.append(listing.kind)
         if isinstance(body, ClassList) and any(not entry.image_url for entry in body.entries):
             missing.append("classes")
@@ -144,19 +153,6 @@ class Card:
 
 def map_key(server: ServerSummary) -> str | None:
     return server.map_image_url or (f"map:{server.map_name}" if server.map_name else None)
-
-
-def equipment_image(entry: Equipment) -> str | None:
-    if (
-        isinstance(entry, WeaponStats)
-        and entry.image_url
-        and matches_name("weapons", entry.name, "Howell Automatic Sniper")
-    ):
-        # The upstream variant currently points to the factory silhouette without a scope.
-        filename = entry.image_url.split("?", 1)[0].rsplit("/", 1)[-1].casefold()
-        if filename == "bsa_howell-c3f2e18b.png":
-            return None
-    return entry.image_url
 
 
 def _ranked(result: DetailStats, limit: int) -> tuple[Equipment, ...]:
@@ -214,6 +210,15 @@ def class_list(result: DetailStats) -> ClassList:
     return ClassList(tuple(row for row in entries if counts[row.name] == 1), shares, heights or {})
 
 
+def _preview(detail: DetailStats | None, kind: EquipmentKind) -> EquipmentList | None:
+    if not detail:
+        return None
+    ranked = tuple(row for row in _ranked(detail, 3) if row.kills is not None)
+    if not ranked and any(row.kills is None and row.seconds_played for row in detail.entries):
+        return None
+    return EquipmentList(kind, ranked, partial=bool(detail.skipped_rows))
+
+
 def player_card(
     result: BF1Aggregate | BF1Stats | DetailStats,
     *,
@@ -222,13 +227,17 @@ def player_card(
 ) -> Card | None:
     if isinstance(result, BF1Aggregate):
         stats = result.stats
-        weapons = (
-            _equipment(result.weapons.data, "weapons", 3, None) if result.weapons.data else None
-        )
-        vehicles = (
-            _equipment(result.vehicles.data, "vehicles", 3, None) if result.vehicles.data else None
-        )
-        return Card(Identity.from_stats(stats), Career(stats, weapons, vehicles))
+        weapons = _preview(result.weapons.data, "weapons")
+        vehicles = _preview(result.vehicles.data, "vehicles")
+        identity = Identity.from_stats(stats)
+        parts = {"生涯": stats.source} if result.career_available else {}
+        for label, section in (("武器", result.weapons), ("载具", result.vehicles)):
+            if section.data is not None:
+                parts[label] = section.data.source
+        if len(set(parts.values())) > 1:
+            sources = " / ".join(f"{key} {value}" for key, value in parts.items())
+            identity = replace(identity, source=f"混合（{sources}）", used_backup=False)
+        return Card(identity, Career(stats, weapons, vehicles, result.career_available))
     identity = Identity.from_stats(result)
     if isinstance(result, BF1Stats):
         return Card(identity, Career(result, None, None))

@@ -25,7 +25,7 @@ from .names import class_name, matches_name
 DetailKind = Literal["weapons", "vehicles", "classes", "modes"]
 MAX_DETAIL_ROWS = 512
 MAX_EQUIPMENT_NAME = 100
-DEFAULT_EQUIPMENT_LIMIT = 5
+DEFAULT_EQUIPMENT_LIMIT = 10
 MAX_EQUIPMENT_LIMIT = 10
 MAX_OTHER_LIMIT = 12
 
@@ -135,7 +135,12 @@ def _weapon(row: dict[str, object]) -> WeaponStats | None:
     accuracy_value = row.get("accuracy")
     accuracy = percent(accuracy_value)
     if accuracy_value is None:
-        accuracy = percent_ratio(shots_hit, shots_fired)
+        accuracy = quotient(shots_hit, shots_fired, 100)
+    elif accuracy is None and shots_hit is not None and shots_fired:
+        reported = metric(accuracy_value)
+        calculated = quotient(shots_hit, shots_fired, 100)
+        if reported and reported > 100 and calculated and abs(reported - calculated) <= 0.051:
+            accuracy = reported
     headshot_value = row.get("headshots")
     headshot_percent = percent(headshot_value)
     if headshot_value is None:
